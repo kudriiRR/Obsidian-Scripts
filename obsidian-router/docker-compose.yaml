@@ -4,24 +4,24 @@ services:
     image: master-base:latest
     container_name: master-base
     restart: unless-stopped
-    user: "1000:1000"
+    user: "1001:1001"
     environment:
       - TZ=Europe/Moscow
       - CONFIG_FILE=/config/config.yaml
     volumes:
-      - /home/user/Документы/SYNC:/vault
+      - /home/kudrii/Documents/SYNC:/vault
       - ./master_base_cfg.yaml:/config/config.yaml:ro
 
   tasker-base:
     image: master-base:latest
     container_name: tasker-base
     restart: unless-stopped
-    user: "1000:1000"
+    user: "1001:1001"
     environment:
       - TZ=Europe/Moscow
       - CONFIG_FILE=/config/config.yaml
     volumes:
-      - /home/user/Документы/Tasker:/vault
+      - /home/kudrii/Documents/SYNC/Tasker:/vault
       - ./tasker_base_cfg.yaml:/config/config.yaml:ro
     depends_on:
       - master-base
@@ -30,12 +30,12 @@ services:
     image: master-base:latest
     container_name: techies-base
     restart: unless-stopped
-    user: "1000:1000"
+    user: "1001:1001"
     environment:
       - TZ=Europe/Moscow
       - CONFIG_FILE=/config/config.yaml
     volumes:
-      - /home/user/Документы/Techies/techies:/vault
+      - /home/kudrii/Documents/SYNC//Techies/techies:/vault
       - ./techies_base_cfg.yaml:/config/config.yaml:ro
     depends_on:
       - master-base
