@@ -1,0 +1,41 @@
+services:
+  master-base:
+    build: .
+    image: master-base:latest
+    container_name: master-base
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=Europe/Moscow
+      - CONFIG_FILE=/config/config.yaml
+    volumes:
+      - /home/user/Документы/SYNC:/vault
+      - ./master_base_cfg.yaml:/config/config.yaml:ro
+
+  tasker-base:
+    image: master-base:latest
+    container_name: tasker-base
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=Europe/Moscow
+      - CONFIG_FILE=/config/config.yaml
+    volumes:
+      - /home/user/Документы/Tasker:/vault
+      - ./tasker_base_cfg.yaml:/config/config.yaml:ro
+    depends_on:
+      - master-base
+
+  techies-base:
+    image: master-base:latest
+    container_name: techies-base
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=Europe/Moscow
+      - CONFIG_FILE=/config/config.yaml
+    volumes:
+      - /home/user/Документы/Techies/techies:/vault
+      - ./techies_base_cfg.yaml:/config/config.yaml:ro
+    depends_on:
+      - master-base
