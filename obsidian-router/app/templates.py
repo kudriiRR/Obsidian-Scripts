@@ -1,4 +1,5 @@
 import re
+import calendar
 import logging
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -6,34 +7,59 @@ import yaml
 
 logger = logging.getLogger("TagRouter")
 
-MOMENT_TOKENS = [
-    ("YYYY", "%Y"),
-    ("YY", "%y"),
-    ("MM", "%m"),
-    ("DD", "%d"),
-    ("HH", "%H"),
-    ("hh", "%I"),
-    ("mm", "%M"),
-    ("ss", "%S"),
-    ("A", "%p"),
-]
+# Сортируем от длинных токенов к коротким и заменяем за один проход через regex,
+# чтобы исключить повторную подстановку внутри уже заменённых фрагментов
+MOMENT_MAP = {
+    "YYYY": "%Y",
+    "YY": "%y",
+    "MMMM": "%B",
+    "MMM": "%b",
+    "MM": "%m",
+    "DD": "%d",
+    "dddd": "%A",
+    "ddd": "%a",
+    "HH": "%H",
+    "hh": "%I",
+    "mm": "%M",
+    "ss": "%S",
+    "A": "%p",
+}
+MOMENT_TOKEN_RE = re.compile(
+    r"(\[[^\]]*\])|(" + "|".join(sorted(MOMENT_MAP.keys(), key=len, reverse=True)) + r")"
+)
 
-BASIC_VAR_RE = re.compile(r"\{\{\s*(title|date|time)(?::([^}]+))?\s*\}\}")
+# Поддержка как {{date}} / {{title}}, так и {date} / {title} (согласно README)
+DOUBLE_VAR_RE = re.compile(r"\{\{\s*(title|date|time)(?::([^}]+))?\s*\}\}")
+SINGLE_VAR_RE = re.compile(r"(?<!\{)\{\s*(title|date|time|year|month|day)\s*\}(?!\})")
+
 TEMPLATER_TAG_RE = re.compile(r"<%[-_]?\s*(?!\*)(.*?)\s*[-_]?%>", re.DOTALL)
 ISO_OFFSET_RE = re.compile(r"^P([+-]?\d+)([DWMY])$", re.IGNORECASE)
 ARG_SPLIT_RE = re.compile(r'(?:"[^"]*"|\x27[^\x27]*\x27|[^,]+)')
 
 
 def moment_to_strftime(fmt: str) -> str:
-    res = fmt
-    for token, py_tok in MOMENT_TOKENS:
-        res = res.replace(token, py_tok)
-    return res
+    def _repl(m: re.Match) -> str:
+        literal = m.group(1)
+        if literal is not None:
+            # Экранированные в [...] фрагменты Moment.js сохраняем как текст
+            return literal[1:-1].replace("%", "%%")
+        tok = m.group(2)
+        return MOMENT_MAP.get(tok, tok)
+
+    return MOMENT_TOKEN_RE.sub(_repl, fmt)
 
 
 def format_dt(dt: datetime, fmt: str | None, default_fmt: str = "YYYY-MM-DD") -> str:
     target_fmt = (fmt or default_fmt).strip().strip("\"\x27")
     return dt.strftime(moment_to_strftime(target_fmt))
+
+
+def _add_months(dt: datetime, months: int) -> datetime:
+    month_idx = dt.month - 1 + months
+    year = dt.year + month_idx // 12
+    month = month_idx % 12 + 1
+    max_day = calendar.monthrange(year, month)[1]
+    return dt.replace(year=year, month=month, day=min(dt.day, max_day))
 
 
 def apply_offset(base_dt: datetime, offset_raw: str | None) -> datetime:
@@ -58,9 +84,9 @@ def apply_offset(base_dt: datetime, offset_raw: str | None) -> datetime:
         if unit == "W":
             return base_dt + timedelta(weeks=val)
         if unit == "M":
-            return base_dt + timedelta(days=val * 30)
+            return _add_months(base_dt, val)
         if unit == "Y":
-            return base_dt + timedelta(days=val * 365)
+            return _add_months(base_dt, val * 12)
 
     return base_dt
 
@@ -162,7 +188,7 @@ def render_templater_expr(expr: str, filepath: Path, vault_root: Path, now: date
 def render_template_string(text: str, filepath: Path, vault_root: Path, now: datetime | None = None) -> str:
     now = now or datetime.now()
 
-    def repl_basic(match: re.Match) -> str:
+    def repl_double(match: re.Match) -> str:
         kind = match.group(1).lower()
         fmt = match.group(2)
         if kind == "title":
@@ -173,7 +199,24 @@ def render_template_string(text: str, filepath: Path, vault_root: Path, now: dat
             return format_dt(now, fmt, "HH:mm")
         return match.group(0)
 
-    rendered = BASIC_VAR_RE.sub(repl_basic, text)
+    def repl_single(match: re.Match) -> str:
+        kind = match.group(1).lower()
+        if kind == "title":
+            return filepath.stem
+        if kind == "date":
+            return now.strftime("%d.%m.%Y")
+        if kind == "time":
+            return now.strftime("%H:%M")
+        if kind == "year":
+            return now.strftime("%Y")
+        if kind == "month":
+            return now.strftime("%m")
+        if kind == "day":
+            return now.strftime("%d")
+        return match.group(0)
+
+    rendered = DOUBLE_VAR_RE.sub(repl_double, text)
+    rendered = SINGLE_VAR_RE.sub(repl_single, rendered)
 
     def repl_templater(match: re.Match) -> str:
         full_tag = match.group(0)

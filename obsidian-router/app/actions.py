@@ -5,7 +5,11 @@ from pathlib import Path
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from templates import apply_template_to_note, remove_tag_from_note
+from templates import (
+    apply_template_to_note,
+    remove_tag_from_note,
+    resolve_template_file,
+)
 
 if TYPE_CHECKING:
     from handler import TagRouterHandler
@@ -64,6 +68,7 @@ def action_move(filepath: Path, vault_root: Path, target: str, handler: "TagRout
 
 
 @register_action("template")
+@register_action("apply_template")
 def action_apply_template(filepath: Path, vault_root: Path, target: str, handler: "TagRouterHandler") -> Path | None:
     if filepath.suffix.lower() != ".md":
         return filepath
@@ -71,8 +76,6 @@ def action_apply_template(filepath: Path, vault_root: Path, target: str, handler
     tpl_name = target.strip()
     if not tpl_name:
         return filepath
-    if not tpl_name.lower().endswith(".md"):
-        tpl_name += ".md"
 
     tpl_folder_rel = "Templates"
     if hasattr(handler, "templates_folder"):
@@ -80,15 +83,15 @@ def action_apply_template(filepath: Path, vault_root: Path, target: str, handler
     elif hasattr(handler, "global_settings") and isinstance(handler.global_settings, dict):
         tpl_folder_rel = handler.global_settings.get("templates_folder", "Templates")
 
-    tpl_path = (vault_root / tpl_folder_rel / tpl_name).resolve()
-    if not tpl_path.exists():
-        logger.warning(f"[TEMPLATE] Шаблон не найден: {tpl_path}")
+    tpl_path = resolve_template_file(vault_root, tpl_folder_rel, tpl_name)
+    if not tpl_path:
+        logger.warning(f"[TEMPLATE] Шаблон не найден или вне хранилища: '{tpl_name}'")
         return filepath
 
     handler.mark_temp_ignored(filepath)
     ok = apply_template_to_note(filepath, tpl_path, vault_root)
     if ok:
-        logger.info(f"[TEMPLATE] Применён шаблон '{tpl_name}' к {filepath.relative_to(vault_root)}")
+        logger.info(f"[TEMPLATE] Применён шаблон '{tpl_path.name}' к {filepath.relative_to(vault_root)}")
     return filepath
 
 

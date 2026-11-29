@@ -11,7 +11,7 @@ from parsers import (
     parse_routing_tables,
     parse_global_settings,
 )
-from templates import remove_tag_from_note
+from templates import strip_tags_from_note
 
 logger = logging.getLogger("TagRouter")
 
@@ -29,6 +29,7 @@ class TagRouterHandler(FileSystemEventHandler):
 
         self.tag_routes: list[dict] = []
         self.ext_routes: list[dict] = []
+        self.chain_defs: dict[str, list[str]] = {}
         self.global_settings: dict = {}
         self.timers: dict[str, threading.Timer] = {}
         self.ignored_paths: set[str] = set()
@@ -42,16 +43,22 @@ class TagRouterHandler(FileSystemEventHandler):
         return self.global_settings
 
     def reload_routes(self):
-        new_tag_routes, new_ext_routes = parse_routing_tables(self.routing_note)
+        new_tag_routes, new_ext_routes, new_chains = parse_routing_tables(self.routing_note)
         new_settings = parse_global_settings(self.routing_note)
         with self.lock:
             self.tag_routes = new_tag_routes
             self.ext_routes = new_ext_routes
+            self.chain_defs = new_chains
             self.global_settings = new_settings
 
         status = "ВКЛ" if new_settings.get("enabled") else "ВЫКЛ"
+        chains_count = len(new_chains)
+        single_count = sum(1 for r in new_tag_routes if r.get("kind") == "tag")
+        chain_rules_count = sum(1 for r in new_tag_routes if r.get("kind") == "chain")
+
         logger.info(
-            f"Настройки обновлены: тегов — {len(new_tag_routes)}, "
+            f"Настройки обновлены: тегов — {single_count}, "
+            f"правил цепочек — {chain_rules_count} (описаний @chain: {chains_count}), "
             f"расширений — {len(new_ext_routes)} | "
             f"шаблоны: '{new_settings.get('templates_folder')}' | "
             f"архивация дат — {status}"
@@ -142,6 +149,13 @@ class TagRouterHandler(FileSystemEventHandler):
         else:
             self._process_extension(resolved)
 
+    @staticmethod
+    def _route_matches(route: dict, note_tags: set[str]) -> bool:
+        required_tags = route.get("tags") or ([route["tag"]] if "tag" in route else [])
+        if not required_tags:
+            return False
+        return all(t in note_tags for t in required_tags)
+
     def _process_markdown(self, resolved: Path):
         note_tags = extract_all_tags(resolved)
         if not note_tags:
@@ -155,25 +169,28 @@ class TagRouterHandler(FileSystemEventHandler):
         tags_to_strip: list[str] = []
 
         # 1. Выполняем все совпавшие правила по убыванию приоритета
-        # (например: применить шаблон -> переименовать -> переместить)
+        # (цепочки и одиночные теги отсортированы по priority, а при равном priority — по длине цепочки)
         for route in current_routes:
-            if route["tag"] not in note_tags:
+            if not self._route_matches(route, note_tags):
                 continue
 
             action_name = route["action"]
+            route_tags = route.get("tags") or [route["tag"]]
+
             if action_name == "move":
                 if move_executed:
                     continue
                 move_executed = True
 
-            # Если действие само является просто очисткой триггер-тега без других операций
+            # Если действие само является просто очисткой триггер-тега (или всей цепочки) без других операций
             if action_name == "strip_tag" and (not route["target"] or route["target"].strip() == "-"):
-                tags_to_strip.append(route["tag"])
+                tags_to_strip.extend(route_tags)
                 continue
 
             action_func = ACTIONS.get(action_name)
             if not action_func:
-                logger.warning(f"Неизвестное действие '{action_name}' для тега #{route['tag']}")
+                label = route.get("chain_name") or f"#{route.get('tag')}"
+                logger.warning(f"Неизвестное действие '{action_name}' для правила '{label}'")
                 continue
 
             current_path = action_func(current_path, self.vault_root, route["target"], self)
@@ -181,21 +198,16 @@ class TagRouterHandler(FileSystemEventHandler):
                 return  # Файл удален или перемещен в корзину
 
             if route.get("strip_tag"):
-                tags_to_strip.append(route["tag"])
+                tags_to_strip.extend(route_tags)
 
             # После наложения шаблона в заметке могли появиться новые постоянные теги — перечитываем
             if action_name in ("template", "apply_template") and current_path.exists():
                 note_tags = extract_all_tags(current_path)
 
         # 2. В самом конце цепочки стираем все сработавшие одноразовые теги
-        # (чтобы один триггер-тег мог запустить сразу и template, и move!)
         if current_path and current_path.exists() and tags_to_strip:
             self.mark_temp_ignored(current_path)
-            seen_strip = set()
-            for t in tags_to_strip:
-                if t not in seen_strip:
-                    remove_tag_from_note(current_path, t)
-                    seen_strip.add(t)
+            strip_tags_from_note(current_path, set(tags_to_strip))
 
     def _process_extension(self, resolved: Path):
         ext = resolved.suffix.lower()

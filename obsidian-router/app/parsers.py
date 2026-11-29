@@ -16,9 +16,22 @@ KEY_VAL_RE = re.compile(
     re.MULTILINE
 )
 
+# Маркер определения цепочек вне таблиц:
+# @chain ИмяЦепочки: #тег1 + #тег2 + #тег3
+# или
+# chain: ИмяЦепочки = #тег1, #тег2
+CHAIN_DEF_RE = re.compile(
+    r'^\s*(?:[-*]\s*)?(?:@chain|chain)\s*:?\s*([^:=\n]+?)\s*[:=]\s*(.+?)\s*$',
+    re.IGNORECASE | re.MULTILINE
+)
+
 
 def normalize_tag(tag: str) -> str:
     return str(tag).strip().lstrip("#").lower()
+
+
+def normalize_chain_name(name: str) -> str:
+    return str(name).strip().lstrip("@").lower()
 
 
 def normalize_ext(ext: str) -> str:
@@ -34,6 +47,40 @@ def is_valid_int(val: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _parse_tag_list_expr(expr: str) -> list[str]:
+    """Разбирает выражение тегов вида '#SysAdm + #Теория + #Linux' или '#a, #b'."""
+    clean_expr = CODE_BLOCK_RE.sub("", expr)
+    raw_parts = re.split(r'[+,&]+|\s+', clean_expr.strip())
+    result: list[str] = []
+    seen: set[str] = set()
+    for part in raw_parts:
+        norm = normalize_tag(part)
+        if norm and norm not in seen:
+            result.append(norm)
+            seen.add(norm)
+    return result
+
+
+def parse_chain_definitions(content: str) -> dict[str, list[str]]:
+    """
+    Парсит определения именованных цепочек (комбинаций тегов) вне таблиц.
+    Поддерживаемые форматы:
+      @chain SysAdmTheory: #SysAdm + #Теория
+      - @chain CodeTheory: #Code + #Теория + #Python
+      chain: DevOps = #DevOps, #Docker
+    """
+    clean_content = CODE_BLOCK_RE.sub("", content)
+    chains: dict[str, list[str]] = {}
+    for match in CHAIN_DEF_RE.finditer(clean_content):
+        raw_name = match.group(1).strip()
+        raw_tags = match.group(2).strip()
+        cname = normalize_chain_name(raw_name)
+        tags = _parse_tag_list_expr(raw_tags)
+        if cname and tags:
+            chains[cname] = tags
+    return chains
 
 
 def extract_all_tags(filepath: Path) -> set[str]:
@@ -70,17 +117,18 @@ def extract_all_tags(filepath: Path) -> set[str]:
     return tags
 
 
-def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict]]:
+def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict], dict[str, list[str]]]:
     """
-    Парсит две независимые таблицы в _Routing.md:
-    1) Таблицу тегов (по умолчанию или если заголовок 'Тег' / 'Tag')
-       Поддерживает как 3-4 колонки, так и 5-ю колонку Одноразовый (yes/true/1/x/+),
-       либо суффикс _clean у действия (move_clean, apply_template_clean и т.д.).
-    2) Таблицу расширений (если заголовок первой колонки 'Расширение' / 'Extension' / 'Ext')
+    Парсит таблицы маршрутизации и определения цепочек в _Routing.md:
+    1) Таблицу тегов (заголовок 'Тег' / 'Tag')
+    2) Таблицу цепочек (заголовок 'Цепочка' / 'Chain' / 'Chains')
+       В первой колонке может быть имя цепочки (описанной через @chain)
+       ИЛИ прямая комбинация тегов через '+' (например: #SysAdm + #Теория)
+    3) Таблицу расширений (заголовок 'Расширение' / 'Extension' / 'Ext')
     """
     if not filepath.exists():
         logger.warning(f"Заметка с правилами не найдена: {filepath}")
-        return [], []
+        return [], [], {}
 
     tag_routes: list[dict] = []
     ext_routes: list[dict] = []
@@ -89,8 +137,9 @@ def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict]]:
         content = filepath.read_text(encoding="utf-8")
     except Exception as e:
         logger.error(f"Не удалось прочитать таблицу правил: {e}")
-        return [], []
+        return [], [], {}
 
+    chain_defs = parse_chain_definitions(content)
     current_mode = "tag"
 
     for line in content.splitlines():
@@ -110,6 +159,8 @@ def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict]]:
             header_key = col0.lower()
             if header_key in ("расширение", "расширения", "extension", "extensions", "ext"):
                 current_mode = "ext"
+            elif header_key in ("цепочка", "цепочки", "chain", "chains", "комбинация"):
+                current_mode = "chain"
             elif header_key in ("тег", "теги", "tag", "tags"):
                 current_mode = "tag"
             continue
@@ -150,18 +201,60 @@ def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict]]:
                     "action": action_type,
                     "target": target
                 })
-        else:
-            tag_routes.append({
-                "tag": normalize_tag(col0),
-                "priority": prio,
-                "action": action_type,
-                "target": target,
-                "strip_tag": strip_trigger
-            })
+        elif current_mode == "chain":
+            # Разрешаем либо ссылку на именованную цепочку (@chain Name: ...),
+            # либо прямую запись комбинации через '+' прямо в ячейке
+            cname = normalize_chain_name(col0)
+            if "+" in col0 or "," in col0 or "&" in col0:
+                req_tags = _parse_tag_list_expr(col0)
+                display_name = " + ".join(f"#{t}" for t in req_tags)
+            elif cname in chain_defs:
+                req_tags = chain_defs[cname]
+                display_name = col0.strip()
+            else:
+                logger.warning(f"Цепочка '{col0}' не найдена среди определений @chain и не содержит '+'")
+                continue
 
-    tag_routes.sort(key=lambda r: r["priority"], reverse=True)
+            if req_tags:
+                tag_routes.append({
+                    "kind": "chain",
+                    "chain_name": display_name,
+                    "tags": req_tags,
+                    "priority": prio,
+                    "action": action_type,
+                    "target": target,
+                    "strip_tag": strip_trigger
+                })
+        else:
+            # В обычной таблице тегов тоже поддержим '+' на случай быстрой записи
+            if "+" in col0:
+                req_tags = _parse_tag_list_expr(col0)
+                if req_tags:
+                    tag_routes.append({
+                        "kind": "chain",
+                        "chain_name": " + ".join(f"#{t}" for t in req_tags),
+                        "tags": req_tags,
+                        "priority": prio,
+                        "action": action_type,
+                        "target": target,
+                        "strip_tag": strip_trigger
+                    })
+            else:
+                norm_t = normalize_tag(col0)
+                tag_routes.append({
+                    "kind": "tag",
+                    "tag": norm_t,
+                    "tags": [norm_t],
+                    "priority": prio,
+                    "action": action_type,
+                    "target": target,
+                    "strip_tag": strip_trigger
+                })
+
+    # Сортируем по убыванию приоритета; при равном приоритете более специфичные цепочки (больше тегов) идут первыми
+    tag_routes.sort(key=lambda r: (r["priority"], len(r.get("tags", []))), reverse=True)
     ext_routes.sort(key=lambda r: r["priority"], reverse=True)
-    return tag_routes, ext_routes
+    return tag_routes, ext_routes, chain_defs
 
 
 def parse_global_settings(filepath: Path) -> dict:
