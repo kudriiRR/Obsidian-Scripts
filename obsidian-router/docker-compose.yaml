@@ -10,7 +10,7 @@ services:
       - CONFIG_FILE=/config/config.yaml
     volumes:
       - /home/kudrii/Documents/SYNC:/vault
-      - ./master_base_cfg.yaml:/config/config.yaml:ro
+      - ./base_master_cfg.yaml:/config/config.yaml:ro
 
   tasker-base:
     image: master-base:latest

@@ -1,0 +1,15 @@
+vault_path: "/vault"
+routing_note: "_Routing.md"
+debounce_seconds: 1.0
+date_archive_interval_seconds: 60.0
+ignore_globs:
+  - "*/.obsidian/*"
+  - "*/.trash/*"
+  - "*/.git/*"
+  - "*.tmp"
+  - "*/_Routing-*"
+  - "/vault/Templates/*"
+  - "/vault/Tasker/*"
+  - "/vault/Tasker/**"
+  - "/vault/Techies/*"
+  - "/vault/Techies/**"
