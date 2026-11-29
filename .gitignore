@@ -1,0 +1,16 @@
+# Локальные конфиги хранилищ
+*base_cfg.yaml
+config.yaml
+
+# Python и окружение
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+vendor/
+
+# IDE и ОС
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
