@@ -2,9 +2,9 @@
 
 ## Project Structure
 
-Obsidian Router watches a vault and applies rules from `_Routing.md`. The Python service lives in `obsidian-router/app/`. `main.py` starts the filesystem watcher and archiver, and `handler.py` processes events. Change rule parsing in `parsers.py`, file operations in `actions.py`, template rendering and tag cleanup in `templates.py`, and date-based archiving in `archiver.py`.
+Obsidian Router watches a vault and applies rules from `_Routing.md` or Markdown files in `_Routing/`. The Python service lives in `obsidian-router/app/`. `main.py` starts the filesystem watcher and archiver, and `handler.py` processes events. Change rule parsing in `parsers.py`, file operations in `actions.py`, template rendering and tag cleanup in `templates.py`, and date-based archiving in `archiver.py`.
 
-The root `README.md` documents routing syntax. Update it and `obsidian-router/app/_Routing_example.md` when changing the supported syntax. See `obsidian-router/deploy.md` for Linux and Windows installation.
+The root `README.md` documents routing syntax. Update it when changing the supported syntax. See `obsidian-router/deploy.md` for Linux, Windows, and Android installation.
 
 ## Build and Local Development
 
