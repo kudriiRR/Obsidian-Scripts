@@ -2,12 +2,18 @@ import re
 import logging
 from pathlib import Path
 from datetime import date
-import yaml
+
+from frontmatter import FrontmatterError, normalize_tag_list, split_frontmatter
 
 logger = logging.getLogger("TagRouter")
 
 INLINE_TAG_RE = re.compile(r'(?:^|\s)#([a-zA-Zа-яА-ЯёЁ0-9_/-]+)')
-CODE_BLOCK_RE = re.compile(r'```.*?```|`[^`]*`', re.DOTALL)
+CODE_BLOCK_RE = re.compile(
+    r"^ {0,3}(?P<fence>(?P<fence_char>[`~])(?P=fence_char){2,})[^\r\n]*(?:\r?\n|\Z)"
+    r".*?(?:^ {0,3}(?P=fence)(?P=fence_char)*[ \t]*(?:\r?\n|\Z)|\Z)"
+    r"|(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)",
+    re.MULTILINE | re.DOTALL,
+)
 STRICT_DMY_FILENAME_RE = re.compile(r'^(\d{2})[.-](\d{2})[.-](\d{4})$')
 
 CHECKBOX_ENABLED_RE = re.compile(r'^\s*[-*]\s*\[([xX ])\]\s*date_archive_enabled\b', re.MULTILINE)
@@ -87,30 +93,14 @@ def extract_all_tags(filepath: Path) -> set[str]:
     """Извлекает теги из YAML frontmatter и #теги из текста заметки."""
     tags: set[str] = set()
     try:
-        content = filepath.read_text(encoding="utf-8")
-    except Exception as e:
-        logger.debug(f"Ошибка чтения {filepath}: {e}")
+        note = split_frontmatter(filepath.read_bytes().decode("utf-8"))
+    except (FrontmatterError, OSError, UnicodeError) as exc:
+        logger.warning("Пропускаю %s: %s", filepath.name, exc)
         return tags
 
-    body = content
-    if content.startswith("---"):
-        parts = content.split("---", 2)
-        if len(parts) >= 3:
-            try:
-                meta = yaml.safe_load(parts[1]) or {}
-                if isinstance(meta, dict):
-                    fm_tags = meta.get("tags") or meta.get("tag") or []
-                    if isinstance(fm_tags, str):
-                        fm_tags = [t for t in re.split(r'[,\s]+', fm_tags) if t]
-                    if isinstance(fm_tags, list):
-                        for t in fm_tags:
-                            if t:
-                                tags.add(normalize_tag(str(t)))
-            except Exception as e:
-                logger.debug(f"Ошибка YAML в {filepath.name}: {e}")
-            body = parts[2]
-
-    clean_body = CODE_BLOCK_RE.sub("", body)
+    for tag in normalize_tag_list(note.metadata.get("tags") or note.metadata.get("tag")):
+        tags.add(normalize_tag(tag))
+    clean_body = CODE_BLOCK_RE.sub("", note.body)
     for match in INLINE_TAG_RE.finditer(clean_body):
         tags.add(normalize_tag(match.group(1)))
 

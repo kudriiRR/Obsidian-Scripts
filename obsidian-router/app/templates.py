@@ -5,6 +5,9 @@ from pathlib import Path
 from datetime import datetime, timedelta
 import yaml
 
+from frontmatter import FrontmatterError, normalize_tag_list, split_frontmatter, write_note
+from parsers import CODE_BLOCK_RE
+
 logger = logging.getLogger("TagRouter")
 
 # Сортируем от длинных токенов к коротким и заменяем за один проход через regex,
@@ -254,30 +257,6 @@ def resolve_template_file(vault_root: Path, templates_folder: str, template_targ
     return None
 
 
-def _split_frontmatter(content: str) -> tuple[dict, str, bool]:
-    if not content.startswith("---"):
-        return {}, content, False
-    parts = content.split("---", 2)
-    if len(parts) < 3:
-        return {}, content, False
-    try:
-        loaded = yaml.safe_load(parts[1])
-        meta = loaded if isinstance(loaded, dict) else {}
-    except Exception:
-        meta = {}
-    return meta, parts[2], True
-
-
-def _normalize_tag_list(raw) -> list[str]:
-    if raw is None:
-        return []
-    if isinstance(raw, list):
-        return [str(t).strip() for t in raw if str(t).strip()]
-    if isinstance(raw, str):
-        return [t.strip() for t in re.split(r"[,\s]+", raw) if t.strip()]
-    return [str(raw).strip()]
-
-
 def apply_template_to_note(
     filepath: Path,
     template_path: Path,
@@ -296,8 +275,15 @@ def apply_template_to_note(
     now = datetime.now()
     tpl_rendered = render_template_string(tpl_raw, filepath, vault_root, now)
 
-    tpl_meta, tpl_body, tpl_has_fm = _split_frontmatter(tpl_rendered)
-    note_meta, note_body, note_has_fm = _split_frontmatter(note_raw)
+    try:
+        template = split_frontmatter(tpl_rendered)
+        note = split_frontmatter(note_raw)
+    except FrontmatterError as exc:
+        logger.warning("[TEMPLATE] Пропускаю %s (шаблон %s): %s", filepath.name, template_path.name, exc)
+        return False
+
+    tpl_meta, tpl_body = template.metadata, template.body
+    note_meta, note_body = note.metadata, note.body
 
     marker = f"<!-- tpl:{template_path.stem} -->"
     if marker in note_body:
@@ -310,8 +296,8 @@ def apply_template_to_note(
             continue
         merged_meta[k] = v
 
-    tpl_tags = _normalize_tag_list(tpl_meta.get("tags")) + _normalize_tag_list(tpl_meta.get("tag"))
-    note_tags = _normalize_tag_list(note_meta.get("tags")) + _normalize_tag_list(note_meta.get("tag"))
+    tpl_tags = normalize_tag_list(tpl_meta.get("tags")) + normalize_tag_list(tpl_meta.get("tag"))
+    note_tags = normalize_tag_list(note_meta.get("tags")) + normalize_tag_list(note_meta.get("tag"))
     merged_meta.pop("tag", None)
 
     combined_tags: list[str] = []
@@ -340,14 +326,15 @@ def apply_template_to_note(
     else:
         final_body = f"\n{marker}\n"
 
-    if merged_meta or tpl_has_fm or note_has_fm:
+    if merged_meta or template.source is not None or note.source is not None:
         dumped = yaml.safe_dump(merged_meta, allow_unicode=True, sort_keys=False).strip() if merged_meta else ""
         new_content = f"---\n{dumped}\n---{final_body}" if dumped else final_body.lstrip("\n")
     else:
         new_content = final_body.lstrip("\n")
 
     try:
-        filepath.write_text(new_content, encoding="utf-8")
+        bom = "\ufeff" if note_raw.startswith("\ufeff") else ""
+        filepath.write_text(bom + new_content, encoding="utf-8")
         return True
     except Exception as e:
         logger.error(f"[TEMPLATE] Ошибка записи {filepath.name}: {e}")
@@ -359,73 +346,38 @@ def strip_tags_from_note(filepath: Path, tags_to_remove: set[str] | list[str]) -
     if not filepath.exists() or filepath.suffix.lower() != ".md":
         return False
 
-    targets = {str(t).strip().lstrip("#").lower() for t in tags_to_remove if str(t).strip()}
+    targets = {str(tag).strip().lstrip("#").lower() for tag in tags_to_remove}
+    targets.discard("")
     if not targets:
         return False
 
     try:
-        content = filepath.read_text(encoding="utf-8")
-    except Exception as e:
-        logger.error(f"[CLEAN_TAG] Не удалось прочитать {filepath.name}: {e}")
-        return False
-
-    meta, body, has_fm = _split_frontmatter(content)
-    changed = False
-
-    if has_fm and meta:
+        content = filepath.read_bytes().decode("utf-8")
+        note = split_frontmatter(content)
+        updates = {}
         for key in ("tags", "tag"):
-            if key in meta:
-                orig_list = _normalize_tag_list(meta[key])
-                filtered = [t for t in orig_list if t.lstrip("#").lower() not in targets]
-                if len(filtered) != len(orig_list):
-                    changed = True
-                    if filtered:
-                        meta[key] = filtered
-                    else:
-                        meta.pop(key, None)
+            tags = normalize_tag_list(note.metadata.get(key))
+            filtered = [tag for tag in tags if tag.lstrip("#").lower() not in targets]
+            if len(filtered) != len(tags):
+                updates[key] = filtered
 
-    code_blocks: list[str] = []
+        alternatives = "|".join(re.escape(tag) for tag in sorted(targets, key=len, reverse=True))
+        pattern = re.compile(
+            rf"{CODE_BLOCK_RE.pattern}|(?P<tag>(?<!\S)#(?:{alternatives})(?=\s|$|[.,!?;:)]))",
+            CODE_BLOCK_RE.flags | re.IGNORECASE,
+        )
+        body = pattern.sub(lambda match: "" if match.group("tag") else match.group(), note.body)
+        if not updates and body == note.body:
+            return False
 
-    def mask_code(m: re.Match) -> str:
-        code_blocks.append(m.group(0))
-        return f"__CODE_BLOCK_{len(code_blocks) - 1}__"
-
-    masked_body = re.sub(r"```.*?```|`[^`]*`", mask_code, body, flags=re.DOTALL)
-
-    new_body = masked_body
-    for target in targets:
-        escaped = re.escape(target)
-        pattern = re.compile(rf"(^|\s)#{escaped}(?=\s|$|[.,!?;:)])", re.IGNORECASE | re.MULTILINE)
-        updated, count = pattern.subn(lambda m: "" if m.group(1) == " " else m.group(1), new_body)
-        if count > 0:
-            changed = True
-            new_body = updated
-
-    if not changed:
+        updated = note.render(body=body, source=note.with_tags(updates))
+        write_note(filepath, content, updated)
+    except (FrontmatterError, OSError, UnicodeError) as exc:
+        logger.warning("[CLEAN_TAG] Пропускаю %s: %s", filepath.name, exc)
         return False
 
-    new_body = re.sub(r"[ \t]{2,}", " ", new_body)
-    new_body = re.sub(r"^[ \t]+$", "", new_body, flags=re.MULTILINE)
-
-    for idx, block in enumerate(code_blocks):
-        new_body = new_body.replace(f"__CODE_BLOCK_{idx}__", block)
-
-    if has_fm:
-        if meta:
-            dumped = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False).strip()
-            final_text = f"---\n{dumped}\n---{new_body}"
-        else:
-            final_text = new_body.lstrip("\n")
-    else:
-        final_text = new_body
-
-    try:
-        filepath.write_text(final_text, encoding="utf-8")
-        logger.info(f"[CLEAN_TAG] Удалены одноразовые теги {sorted(targets)} из {filepath.name}")
-        return True
-    except Exception as e:
-        logger.error(f"[CLEAN_TAG] Ошибка записи {filepath.name}: {e}")
-        return False
+    logger.info("[CLEAN_TAG] Удалены теги %s из %s", sorted(targets), filepath.name)
+    return True
 
 
 def remove_tag_from_note(filepath: Path, tag: str) -> bool:

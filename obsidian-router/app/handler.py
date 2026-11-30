@@ -6,6 +6,7 @@ import yaml
 from watchdog.events import FileSystemEventHandler
 
 from actions import ACTIONS
+from frontmatter import WRITE_TEMP_PREFIX
 from parsers import (
     extract_all_tags,
     parse_routing_tables,
@@ -96,6 +97,8 @@ class TagRouterHandler(FileSystemEventHandler):
 
     def is_ignored(self, filepath: Path) -> bool:
         resolved = filepath.resolve()
+        if resolved.name.startswith(WRITE_TEMP_PREFIX) and resolved.suffix == ".tmp":
+            return True
         path_str = resolved.as_posix()
         for pattern in self.ignore_globs:
             if fnmatch(path_str, str(pattern).replace("\\", "/")):

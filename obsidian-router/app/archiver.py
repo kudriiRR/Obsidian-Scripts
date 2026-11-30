@@ -1,12 +1,11 @@
-import re
 import shutil
 import logging
 import threading
 from pathlib import Path
 from datetime import datetime, date
 from typing import TYPE_CHECKING
-import yaml
 
+from frontmatter import FrontmatterError, normalize_tag_list, split_frontmatter, write_note
 from parsers import parse_strict_note_date
 
 if TYPE_CHECKING:
@@ -23,57 +22,20 @@ def inject_archive_tags(filepath: Path, note_date: date) -> bool:
         f"Archive_{note_date.strftime('%d')}"
     ]
     try:
-        content = filepath.read_text(encoding="utf-8")
-    except Exception as e:
-        logger.error(f"[ARCHIVE] Не удалось прочитать {filepath.name} для записи тегов: {e}")
-        return False
-
-    meta: dict = {}
-    body = content
-    has_frontmatter = False
-
-    if content.startswith("---"):
-        parts = content.split("---", 2)
-        if len(parts) >= 3:
-            has_frontmatter = True
-            try:
-                loaded = yaml.safe_load(parts[1])
-                if isinstance(loaded, dict):
-                    meta = loaded
-            except Exception as e:
-                logger.warning(f"[ARCHIVE] Ошибка разбора YAML в {filepath.name}, создаём новый блок: {e}")
-            body = parts[2]
-
-    existing_raw = meta.get("tags")
-    if existing_raw is None and "tag" in meta:
-        existing_raw = meta.pop("tag")
-
-    tags_list: list[str] = []
-    if isinstance(existing_raw, list):
-        tags_list = [str(t).strip() for t in existing_raw if str(t).strip()]
-    elif isinstance(existing_raw, str):
-        tags_list = [t.strip() for t in re.split(r'[,\s]+', existing_raw) if t.strip()]
-
-    existing_lower = {t.lstrip("#").lower() for t in tags_list}
-    for st in service_tags:
-        if st.lower() not in existing_lower:
-            tags_list.append(st)
-            existing_lower.add(st.lower())
-
-    meta["tags"] = tags_list
-    dumped_yaml = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False).strip()
-
-    if has_frontmatter:
-        new_content = f"---\n{dumped_yaml}\n---{body}"
-    else:
-        sep = "\n" if not content.startswith("\n") else ""
-        new_content = f"---\n{dumped_yaml}\n---{sep}{content}"
-
-    try:
-        filepath.write_text(new_content, encoding="utf-8")
+        content = filepath.read_bytes().decode("utf-8")
+        note = split_frontmatter(content)
+        existing = note.metadata.get("tags")
+        if existing is None:
+            existing = note.metadata.get("tag")
+        tags = normalize_tag_list(existing)
+        existing_lower = {tag.lstrip("#").lower() for tag in tags}
+        added = [tag for tag in service_tags if tag.lower() not in existing_lower]
+        if added or note.metadata.get("tags") is None:
+            source = note.with_tags({"tags": tags + added})
+            write_note(filepath, content, note.render(body=note.body, source=source))
         return True
-    except Exception as e:
-        logger.error(f"[ARCHIVE] Не удалось записать теги в {filepath.name}: {e}")
+    except (FrontmatterError, OSError, UnicodeError) as exc:
+        logger.warning("[ARCHIVE] Пропускаю %s: %s", filepath.name, exc)
         return False
 
 
