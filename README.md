@@ -1,5 +1,16 @@
 # Методичка по работе с роутером (`_Routing.md`)
 
+## Деплой и настройка
+
+Запустите общий мастер настройки, чтобы выбрать Windows, Linux или Docker Compose, указать основную базу и добавить вложенные базы:
+
+```powershell
+cd .\obsidian-router
+python .\deploy\setup.py
+```
+
+Подробные инструкции для каждой системы, обновления и устранения проблем собраны в [руководстве по деплою](obsidian-router/deploy.md). Пример файла маршрутизации находится в [`app/_Routing_example.md`](obsidian-router/app/_Routing_example.md).
+
 ## 1. Глобальные настройки (вне таблиц)
 
 ```markdown

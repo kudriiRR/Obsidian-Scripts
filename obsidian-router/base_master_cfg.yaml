@@ -9,7 +9,6 @@ ignore_globs:
   - "*.tmp"
   - "*/_Routing-*"
   - "/vault/Templates/*"
-  - "/vault/Tasker/*"
-  - "/vault/Tasker/**"
-  - "/vault/Techies/*"
-  - "/vault/Techies/**"
+exclude_paths:
+  - "Tasker"
+  - "Techies/techies"

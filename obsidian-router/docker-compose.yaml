@@ -1,41 +1,61 @@
+# Compatibility preset for the original master/Tasker/Techies layout.
+# For arbitrary vaults, run `python deploy/setup.py` and use generated/docker-compose.yaml.
 services:
   master-base:
     build: .
-    image: master-base:latest
+    image: obsidian-router:latest
     container_name: master-base
     restart: unless-stopped
-    user: "1001:1001"
     environment:
-      - TZ=Europe/Moscow
-      - CONFIG_FILE=/config/config.yaml
+      TZ: ${TZ:-Europe/Moscow}
+      CONFIG_FILE: /config/config.yaml
     volumes:
-      - /home/kudrii/Documents/SYNC:/vault
-      - ./base_master_cfg.yaml:/config/config.yaml:ro
+      - type: bind
+        source: ${MASTER_VAULT_PATH:?Set MASTER_VAULT_PATH or use deploy/setup.py}
+        target: /vault
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./base_master_cfg.yaml
+        target: /config/config.yaml
+        read_only: true
 
   tasker-base:
-    image: master-base:latest
+    image: obsidian-router:latest
     container_name: tasker-base
     restart: unless-stopped
-    user: "1001:1001"
     environment:
-      - TZ=Europe/Moscow
-      - CONFIG_FILE=/config/config.yaml
+      TZ: ${TZ:-Europe/Moscow}
+      CONFIG_FILE: /config/config.yaml
     volumes:
-      - /home/kudrii/Documents/SYNC/Tasker:/vault
-      - ./tasker_base_cfg.yaml:/config/config.yaml:ro
+      - type: bind
+        source: ${TASKER_VAULT_PATH:?Set TASKER_VAULT_PATH or use generated compose}
+        target: /vault
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./tasker_base_cfg.yaml
+        target: /config/config.yaml
+        read_only: true
     depends_on:
       - master-base
 
   techies-base:
-    image: master-base:latest
+    image: obsidian-router:latest
     container_name: techies-base
     restart: unless-stopped
-    user: "1001:1001"
     environment:
-      - TZ=Europe/Moscow
-      - CONFIG_FILE=/config/config.yaml
+      TZ: ${TZ:-Europe/Moscow}
+      CONFIG_FILE: /config/config.yaml
     volumes:
-      - /home/kudrii/Documents/SYNC/Techies/techies:/vault
-      - ./techies_base_cfg.yaml:/config/config.yaml:ro
+      - type: bind
+        source: ${TECHIES_VAULT_PATH:?Set TECHIES_VAULT_PATH or use generated compose}
+        target: /vault
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./techies_base_cfg.yaml
+        target: /config/config.yaml
+        read_only: true
     depends_on:
       - master-base

@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 import logging
 from pathlib import Path
@@ -15,12 +16,20 @@ logger = logging.getLogger("TagRouter")
 
 
 def main():
-    config_path = Path(os.getenv("CONFIG_FILE", "/config/config.yaml"))
-    if not config_path.exists():
-        logger.error(f"Конфигурационный файл не найден: {config_path}")
-        return
+    config_path = Path(os.getenv("CONFIG_FILE", "/config/config.yaml")).expanduser()
+    if not config_path.is_file():
+        logger.error("Файл конфигурации не найден: %s", config_path.resolve())
+        return 2
 
-    handler = TagRouterHandler(config_path)
+    try:
+        handler = TagRouterHandler(config_path)
+    except Exception:
+        logger.exception("Не удалось загрузить конфигурацию %s", config_path.resolve())
+        return 2
+
+    if not handler.vault_root.is_dir():
+        logger.error("Папка хранилища не найдена: %s", handler.vault_root)
+        return 2
 
     observer = Observer()
     observer.schedule(handler, str(handler.vault_root), recursive=True)
@@ -40,7 +49,8 @@ def main():
         archiver.stop()
         observer.stop()
         observer.join()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

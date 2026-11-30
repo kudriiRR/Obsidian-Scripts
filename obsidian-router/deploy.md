@@ -1,99 +1,198 @@
-# Запуск Obsidian Router без Docker (Linux systemd и Windows)
+# Деплой Obsidian Router
 
-Если на рабочей машине не установлен Docker, скрипт можно развернуть напрямую в изолированном виртуальном окружении Python (`.venv`) с автозапуском при старте системы.
+Роутер можно запускать как нативное приложение в Windows или Linux либо в Docker Compose. Общий мастер настройки спрашивает целевую систему, путь к основной базе и пути ко всем вложенным базам. Для каждой базы он создаёт отдельный профиль запуска.
 
-## Структура папки `deploy/`
+## Возможности мастера настройки
+
+Требуется Python 3.10 или новее. Установите зависимости Python вручную не нужно: мастер использует только стандартную библиотеку.
+
+Откройте терминал в каталоге `obsidian-router` и запустите:
 
 ```text
-obsidian-router/
-├── app/
-├── deploy/
-│   ├── install_linux.sh      # Автоустановка systemd-сервиса для Linux
-│   └── install_windows.ps1   # Автоустановка фоновой задачи для Windows
-├── config.yaml
-└── requirements.txt
+python deploy/setup.py       # Windows
+python3 deploy/setup.py      # Linux
 ```
 
----
+В мастере:
 
-## 1. Подготовка `config.yaml` на локальной машине
+1. Выберите нативный запуск на текущей системе или Docker Compose.
+2. Укажите существующую папку основной базы Obsidian.
+3. По желанию добавьте вложенные базы. Для каждой задайте название и существующую папку внутри основной базы. Нажмите Enter на пустом приглашении, чтобы закончить.
+4. Для Docker задайте часовой пояс в формате IANA, например `Europe/Moscow`.
 
-В отличие от Docker, при нативном запуске в `vault_path` и `ignore_globs` указываются **реальные пути вашей ОС**:
+Пути вложенных баз должны находиться внутри основной базы и не пересекаться. Мастер создаст `generated/setup.json`, `generated/configs/*.yaml` и, для Docker, `generated/docker-compose.yaml`. Каталог `generated/` локальный и исключён из Git, потому что содержит ваши пути к хранилищам.
 
-### Пример для Linux:
+### Как обрабатываются вложенные базы
+
+Мастер добавляет в конфигурацию основной базы список `exclude_paths`, например:
+
 ```yaml
-vault_path: "/home/username/Documents/ObsidianVault"
-routing_note: "_Routing.md"
-debounce_seconds: 2.0
-date_archive_interval_seconds: 60.0
-ignore_globs:
-  - "*/.obsidian/*"
-  - "*/.trash/*"
-  - "*/.git/*"
-  - "*.tmp"
-  - "*/Templates/*"
+vault_path: "/vault"
+exclude_paths:
+  - "Tasker"
+  - "Techies/techies"
 ```
 
-### Пример для Windows:
-```yaml
-vault_path: "C:/Users/Username/Documents/ObsidianVault"
-routing_note: "_Routing.md"
-debounce_seconds: 2.0
-date_archive_interval_seconds: 60.0
-ignore_globs:
-  - "*/.obsidian/*"
-  - "*/.trash/*"
-  - "*/.git/*"
-  - "*.tmp"
-  - "*/Templates/*"
+Исключения задаются относительно корня основной базы. Роутер не обрабатывает файлы внутри этих папок и не перемещает их при архивировании дат. Для каждой вложенной базы создаётся собственный профиль и отдельная служба или контейнер, поэтому её правила маршрутизации работают независимо.
+
+При изменении состава баз снова запустите мастер и затем установщик выбранной системы. Установщики обновят конфиги и удалят созданные ими устаревшие задачи или службы. Не редактируйте файлы в `generated/` вручную: мастер перезаписывает их при следующей настройке.
+
+Перед переключением с Docker на нативный запуск остановите существующие контейнеры командой `docker compose -f generated/docker-compose.yaml down`, пока текущая Docker-конфигурация ещё доступна.
+
+---
+
+## Windows без Docker
+
+### Требования
+
+- Windows 10 или Windows 11.
+- Python 3.10+ с включённым `Add Python to PATH`.
+- Учётная запись Windows, под которой доступны базы Obsidian.
+
+### Установка
+
+В PowerShell перейдите в каталог `obsidian-router` и выполните:
+
+```powershell
+python .\deploy\setup.py
 ```
-*(Внутри самого `_Routing.md` менять ничего не нужно — косая черта `/` в путях папок работает одинаково на всех ОС).*
+
+Выберите Windows, укажите основную базу и вложенные базы. Затем установите и запустите фоновые задачи:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy\install_windows.ps1
+```
+
+Установщик создаёт `.venv`, ставит зависимости, регистрирует задачу Планировщика на каждую базу и запускает их. Задачи стартуют при входе этого пользователя в систему. Живой процесс выполняется через `pythonw.exe`; журналы пишутся в `generated\logs\<имя-профиля>.log` и ротируются при достижении 5 МБ.
+
+### Управление и обновление
+
+```powershell
+Get-ScheduledTask -TaskName 'ObsidianRouter-*'
+Start-ScheduledTask -TaskName 'ObsidianRouter-master'
+Stop-ScheduledTask -TaskName 'ObsidianRouter-master'
+Get-Content .\generated\logs\master.log -Wait
+```
+
+Замените `master` именем нужной вложенной базы, если требуется управлять только ей. Чтобы удалить одну задачу:
+
+```powershell
+Unregister-ScheduledTask -TaskName 'ObsidianRouter-master' -Confirm:$false
+```
+
+После обновления кода или списка баз снова выполните установщик. Он переустановит текущие задачи и удалит больше не используемые задачи, созданные этим установщиком.
 
 ---
 
-## 2. Установка на Linux (через `systemd --user`)
+## Linux с systemd
 
-Требуется Python 3.10+ (`python3-venv`).
+### Требования
 
-1. Дайте права на выполнение и запустите установщик:
-   ```bash
-   chmod +x deploy/install_linux.sh
-   ./deploy/install_linux.sh
-   ```
-   *(Если конфиг лежит в другом месте, передайте путь аргументом: `./deploy/install_linux.sh ./config-team.yaml`)*.
+- Python 3.10+.
+- systemd и пользовательский systemd manager.
+- Пакет создания виртуальных окружений Python (часто `python3-venv`).
 
-2. Скрипт сам создаст `.venv`, поставит `watchdog` и `PyYAML`, создаст юнит `~/.config/systemd/user/obsidian-router.service` и запустит его.
+### Установка
 
-### Полезные команды управления (Linux):
-* **Смотреть логи в реальном времени:** `journalctl --user -u obsidian-router -f`
-* **Перезапустить после обновления кода:** `systemctl --user restart obsidian-router`
-* **Остановить и убрать из автозагрузки:** `systemctl --user disable --now obsidian-router`
+Перейдите в каталог `obsidian-router`, настройте профили и установите службы:
+
+```bash
+python3 deploy/setup.py
+chmod +x deploy/install_linux.sh
+./deploy/install_linux.sh
+```
+
+Установщик создаёт `.venv`, ставит зависимости и регистрирует отдельную пользовательскую службу systemd для каждой базы. Службы называются `obsidian-router-master`, `obsidian-router-<имя-базы>` и запускаются после входа пользователя в систему.
+
+### Управление и обновление
+
+```bash
+systemctl --user status obsidian-router-master
+systemctl --user restart obsidian-router-master
+systemctl --user stop obsidian-router-master
+systemctl --user disable --now obsidian-router-master
+journalctl --user -u obsidian-router-master -f
+```
+
+Для вложенной базы замените `master` на её имя. Если роутер должен работать на сервере до интерактивного входа пользователя, включите linger для своей учётной записи (может потребоваться администратор):
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+После обновления кода или списка баз снова выполните `./deploy/install_linux.sh`. Установщик обновит текущие службы и удалит службы из предыдущей конфигурации, созданные этим установщиком.
 
 ---
 
-## 3. Установка на Windows (скрытый фон + автозапуск)
+## Docker Compose на Windows или Linux
 
-Требуется установленный Python 3.10+ (с галочкой *Add Python to PATH*).
+### Требования
 
-1. Откройте **PowerShell** в корневой папке репозитория и выполните:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\deploy\install_windows.ps1
-   ```
-   *(Для нестандартного пути к конфигу: `.\deploy\install_windows.ps1 -ConfigPath C:\Obsidian\config-team.yaml`)*.
+- Docker Engine и Docker Compose v2 (`docker compose`).
+- На Windows — Docker Desktop и доступ Docker Desktop к диску, где лежат базы.
+- На Linux — права текущего пользователя на чтение и запись баз.
 
-2. Скрипт создаст `.venv`, настроит запуск через `pythonw.exe` (полностью без всплывающего чёрного окна терминала) и добавит задачу **`ObsidianRouter`** в Планировщик заданий Windows с автозапуском при входе в систему и автоперезапуском при сбое.
+### Запуск
 
-### Полезные команды управления (Windows PowerShell):
-* **Остановить сервис:** `Stop-ScheduledTask -TaskName "ObsidianRouter"`
-* **Запустить снова:** `Start-ScheduledTask -TaskName "ObsidianRouter"`
-* **Удалить из автозагрузки:** `Unregister-ScheduledTask -TaskName "ObsidianRouter" -Confirm:$false`
+Из каталога `obsidian-router` запустите мастер настройки и выберите Docker Compose:
+
+```powershell
+python .\deploy\setup.py
+```
+
+Затем соберите образ и запустите все базы:
+
+```powershell
+docker compose -f .\generated\docker-compose.yaml up -d --build
+```
+
+В Linux используйте те же команды с `python3` и `./generated/docker-compose.yaml`. Мастер генерирует корректные абсолютные пути для ОС, на которой его запустили. На Linux контейнер запускается с UID/GID текущего пользователя; на Windows используется стандартный пользователь образа.
+
+### Управление и обновление
+
+```powershell
+docker compose -f .\generated\docker-compose.yaml ps
+docker compose -f .\generated\docker-compose.yaml logs -f
+docker compose -f .\generated\docker-compose.yaml restart
+docker compose -f .\generated\docker-compose.yaml down
+```
+
+После изменения списка вложенных баз повторно выполните мастер, затем обновите контейнеры с удалением старых экземпляров:
+
+```powershell
+docker compose -f .\generated\docker-compose.yaml up -d --build --remove-orphans
+```
+
+Команда `down` останавливает и удаляет контейнеры, но сохраняет содержимое баз и локальные конфиги.
+
+### Совместимый compose-файл
+
+Корневой `docker-compose.yaml` оставлен для старой схемы с одной основной базой, `Tasker` и `Techies`. Он не содержит путей конкретного компьютера; для ручного запуска задайте `MASTER_VAULT_PATH`, `TASKER_VAULT_PATH` и `TECHIES_VAULT_PATH` в `.env`. Для произвольного числа вложенных баз используйте файл, созданный мастером.
+
+Пример `.env` для этой совместимой схемы:
+
+```dotenv
+MASTER_VAULT_PATH=D:/books
+TASKER_VAULT_PATH=D:/books/Tasker
+TECHIES_VAULT_PATH=D:/books/Techies/techies
+```
 
 ---
 
-## 4. Важное правило для командной работы (защита от гонки)
+## Ручной конфиг и диагностика
 
-Если роутер уже крутится на общем сервере 24/7, а участник команды ставит его ещё и локально к себе на ПК:
-* На **локальном ПК** ставьте `debounce_seconds: 2.0`.
-* На **сервере** ставьте `debounce_seconds: 15.0`.
+Установщики сохраняют поддержку существующего одиночного `config.yaml`. Для Linux передайте его явно:
 
-Тогда локальный клиент всегда будет срабатывать первым при работе в онлайне, а серверный контейнер подстрахует заметки, созданные с телефона или когда ПК выключен.
+```bash
+./deploy/install_linux.sh ./config.yaml
+```
+
+Для Windows:
+
+```powershell
+.\deploy\install_windows.ps1 -ConfigPath .\config.yaml
+```
+
+В нативном конфиге `vault_path` — полный путь реальной папки на хосте, например `C:/Users/Name/Documents/Vault` или `/home/name/Documents/Vault`. В контейнере путь всегда `/vault`, а реальная папка указывается в bind mount. Пути в `exclude_paths` всегда относительны к `vault_path` и используют `/`.
+
+Если роутер сразу останавливается, проверьте, что указанные папки существуют и `_Routing.md` лежит в корне каждой базы. В Windows смотрите `generated/logs/`; в Linux — `journalctl`; в Docker — `docker compose ... logs`. Если Docker Desktop не видит диск Windows, включите доступ к этому диску в настройках Docker Desktop.

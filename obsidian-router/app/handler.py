@@ -26,6 +26,17 @@ class TagRouterHandler(FileSystemEventHandler):
         self.debounce = float(cfg.get("debounce_seconds", 3.0))
         self.archive_interval = float(cfg.get("date_archive_interval_seconds", 60.0))
         self.ignore_globs: list[str] = cfg.get("ignore_globs", [])
+        self.exclude_paths: list[Path] = []
+        for relative_path in cfg.get("exclude_paths", []) or []:
+            relative = Path(str(relative_path).replace("\\", "/"))
+            if relative.is_absolute():
+                logger.warning("Пропускаю абсолютный путь в exclude_paths: %s", relative_path)
+                continue
+            excluded = (self.vault_root / relative).resolve()
+            if excluded == self.vault_root or self.vault_root not in excluded.parents:
+                logger.warning("Путь исключения должен находиться внутри vault_path: %s", relative_path)
+                continue
+            self.exclude_paths.append(excluded)
 
         self.tag_routes: list[dict] = []
         self.ext_routes: list[dict] = []
@@ -84,19 +95,22 @@ class TagRouterHandler(FileSystemEventHandler):
         return filepath.parent == tpl_dir or tpl_dir in filepath.parents
 
     def is_ignored(self, filepath: Path) -> bool:
-        path_str = str(filepath)
+        resolved = filepath.resolve()
+        path_str = resolved.as_posix()
         for pattern in self.ignore_globs:
-            if fnmatch(path_str, pattern):
+            if fnmatch(path_str, str(pattern).replace("\\", "/")):
                 return True
-        if self.is_in_nested_vault(filepath):
+        if any(excluded == resolved or excluded in resolved.parents for excluded in self.exclude_paths):
             return True
-        if filepath != self.routing_note and self.is_in_templates_folder(filepath):
+        if self.is_in_nested_vault(resolved):
+            return True
+        if resolved != self.routing_note and self.is_in_templates_folder(resolved):
             return True
         with self.lock:
             return path_str in self.ignored_paths
 
     def mark_temp_ignored(self, path: Path, duration: float = 4.0):
-        path_str = str(path.resolve())
+        path_str = path.resolve().as_posix()
         with self.lock:
             self.ignored_paths.add(path_str)
         threading.Timer(duration, lambda: self._unignore(path_str)).start()

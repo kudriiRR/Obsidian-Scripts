@@ -1,6 +1,7 @@
 # Локальные конфиги хранилищ
 *base_cfg.yaml
 config.yaml
+obsidian-router/generated/
 
 # Python и окружение
 .venv/
