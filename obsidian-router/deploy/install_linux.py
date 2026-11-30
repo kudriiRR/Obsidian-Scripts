@@ -24,8 +24,11 @@ def run(command: list[str]) -> None:
 
 
 def unit_quote(value: str) -> str:
-    """Quote a systemd value, including characters with unit-file meaning."""
-    escaped = value.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
+    """Quote a systemd value only when it needs quoting."""
+    escaped = value.replace("%", "%%")
+    if not any(char.isspace() or char in '\\"' for char in escaped):
+        return escaped
+    escaped = escaped.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 
@@ -76,10 +79,10 @@ def write_service(config: Path, service_name: str) -> str:
         "Type=simple",
         f"WorkingDirectory={unit_quote(str(PROJECT_DIR))}",
         f"Environment={unit_quote('CONFIG_FILE=' + str(config))}",
-        'Environment="PYTHONUNBUFFERED=1"',
+        "Environment=PYTHONUNBUFFERED=1",
         f"ExecStart={unit_quote(str(PYTHON))} {unit_quote(str(MAIN_SCRIPT))}",
         "Restart=on-failure",
-        "RestartSec=5",
+        "RestartSec=5s",
         "",
         "[Install]",
         "WantedBy=default.target",
@@ -111,7 +114,13 @@ def main() -> int:
         services.append((unit_name, config))
     run(["systemctl", "--user", "daemon-reload"])
     for unit_name, config in services:
-        run(["systemctl", "--user", "enable", "--now", unit_name])
+        try:
+            run(["systemctl", "--user", "enable", "--now", unit_name])
+        except subprocess.CalledProcessError:
+            unit_path = Path.home() / ".config" / "systemd" / "user" / unit_name
+            print(f"Не удалось запустить {unit_name}. Созданный unit-файл:\n{unit_path.read_text(encoding='utf-8')}", file=sys.stderr)
+            print(f"Проверьте подробности: systemctl --user status {unit_name} и journalctl --user -u {unit_name} -n 50", file=sys.stderr)
+            raise
         print(f"Установлен {unit_name[:-8]}: {config}")
 
     current_units = {unit_name for unit_name, _ in services}
