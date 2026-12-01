@@ -6,7 +6,8 @@ from pathlib import Path
 
 import yaml
 
-from parsers import parse_routing_sources, resolve_routing_source
+from parsers import extract_all_tags, parse_routing_sources, resolve_routing_source
+from templates import resolve_template_file
 
 
 def read_profile(config: Path) -> dict:
@@ -75,6 +76,7 @@ def build_routing_graph(config: Path, vault: Path | None = None) -> dict:
 
     files = {}
     active_settings = {}
+    template_tags: dict[Path, list[str]] = {}
     for source, (base, state) in sources.items():
         by_file: dict[Path, dict] = {}
         try:
@@ -85,9 +87,21 @@ def build_routing_graph(config: Path, vault: Path | None = None) -> dict:
         if base == root and state == "active":
             active_settings = effective
         for path, data in by_file.items():
+            for rule in data["rules"]:
+                if rule.get("ext") or rule["action"] not in ("template", "apply_template"):
+                    continue
+                template = resolve_template_file(base, effective["templates_folder"], rule["target"])
+                if template is None or not template.is_relative_to(root):
+                    continue
+                if template not in template_tags:
+                    template_tags[template] = sorted(extract_all_tags(template))
+                rule["template_path"] = template.relative_to(root).as_posix()
+                rule["template_tags"] = template_tags[template]
+
             files.setdefault(path, {
                 "path": path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix(),
                 "scope": base.relative_to(root).as_posix(),
+                "source": source.as_posix(),
                 "state": state,
                 "effective_settings": effective if state == "active" else {},
                 **data,

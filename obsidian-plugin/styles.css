@@ -233,122 +233,134 @@
     margin-top: 16px;
 }
 
-.router-graph-modal {
-    width: min(1050px, 94vw);
-    max-height: 90vh;
-}
-
-.router-graph-modal .modal-title {
-    margin-bottom: 12px;
-}
-
-.router-graph-toolbar,
-.router-graph-controls {
+.router-workflow {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+    padding: 18px 22px;
 }
 
-.router-graph-toolbar {
+.router-workflow-header,
+.router-workflow-filters {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+}
+
+.router-workflow-header {
     justify-content: space-between;
-    margin-bottom: 10px;
+}
+
+.router-workflow-header h2 {
+    margin: 0;
+    font-size: var(--font-ui-large);
+}
+
+.router-workflow-filters label {
+    display: grid;
+    gap: 5px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+    max-width: 100%;
+}
+
+.router-workflow-filters select {
+    max-width: min(390px, 85vw);
+    min-width: 175px;
+}
+
+.router-workflow-status,
+.router-workflow-message {
+    margin: 0;
     color: var(--text-muted);
     font-size: var(--font-ui-small);
 }
 
-.router-graph-controls button {
-    display: inline-flex;
-    padding: 6px;
+.router-workflow-diagram {
+    flex: 1;
+    min-height: 200px;
+    overflow: auto;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    padding: 24px;
+    background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px);
+    background-size: 19px 19px;
 }
 
-.router-graph-controls svg {
+.router-workflow-flow {
+    display: flex;
+    width: max-content;
+    min-width: 100%;
+    align-items: flex-start;
+}
+
+.router-workflow-node {
+    display: grid;
+    gap: 8px;
+    flex: 0 0 190px;
+    padding: 11px 13px;
+    margin-top: 6px;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    background: var(--background-secondary);
+}
+
+.router-workflow-node.is-trigger {
+    flex-basis: 155px;
+}
+
+.router-workflow-node.is-trigger .router-workflow-node-heading {
+    color: var(--color-purple);
+}
+
+.router-workflow-node.is-template .router-workflow-node-heading {
+    color: var(--color-cyan);
+}
+
+.router-workflow-node-heading,
+.router-workflow-arrow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: var(--font-semibold);
+}
+
+.router-workflow-node-heading .router-preview-icon {
+    display: inline-flex;
+    flex: none;
+}
+
+.router-workflow-node-heading svg,
+.router-workflow-arrow svg {
+    display: block;
     width: 16px;
     height: 16px;
 }
 
-.router-graph-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 215px;
-    gap: 12px;
-}
-
-.router-graph-layout canvas {
-    display: block;
-    width: 100%;
-    height: min(56vh, 550px);
-    border-radius: var(--radius-m);
-    border: 1px solid var(--background-modifier-border);
-    background-color: var(--background-primary);
-    background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px);
-    background-size: 19px 19px;
-    cursor: grab;
-    touch-action: none;
-}
-
-.router-graph-layout canvas:active {
-    cursor: grabbing !important;
-}
-
-.router-graph-layout canvas:focus-visible {
-    outline: 2px solid var(--interactive-accent);
-}
-
-.router-graph-inspector {
-    min-width: 0;
-    padding: 12px;
-    border-radius: var(--radius-m);
-    background: var(--background-secondary);
-    overflow: auto;
-    max-height: min(56vh, 550px);
-    overflow-wrap: anywhere;
-}
-
-.router-graph-inspector select {
-    width: 100%;
-    margin-bottom: 12px;
-}
-
-.router-graph-inspector h3 {
-    margin: 4px 0 8px;
-    font-size: var(--font-ui-medium);
-}
-
-.router-graph-inspector dt,
-.router-graph-inspector small {
+.router-workflow-arrow {
+    justify-content: center;
+    flex: 0 0 32px;
+    height: 52px;
     color: var(--text-muted);
-    font-size: var(--font-ui-small);
 }
 
-.router-graph-inspector dd {
-    margin: 0 0 8px;
+.router-workflow-node > a,
+.router-workflow-meta a {
+    text-decoration: underline;
 }
 
-.router-graph-legend {
-    display: grid;
-    gap: 7px;
-    padding-top: 10px;
+.router-workflow-node small,
+.router-workflow-meta {
     color: var(--text-muted);
-    font-size: var(--font-ui-small);
+    font-size: var(--font-ui-smaller);
 }
 
-.router-graph-legend div {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.router-graph-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-}
-
-@media (max-width: 720px) {
-    .router-graph-layout {
-        grid-template-columns: 1fr;
-    }
-
-    .router-graph-legend {
-        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    }
+.router-workflow-meta {
+    display: grid;
+    gap: 3px;
+    padding-top: 6px;
+    border-top: 1px solid var(--background-modifier-border);
 }
