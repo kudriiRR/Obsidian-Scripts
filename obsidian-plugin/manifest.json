@@ -1,9 +1,10 @@
 {
   "id": "router-preview",
   "name": "Router Preview",
-  "version": "0.5.0",
-  "minAppVersion": "1.5.0",
+  "version": "0.5.1",
+  "minAppVersion": "1.15.1",
   "description": "Explore active routing rules in a graph and preview changes to files.",
   "author": "kudriiRR",
-  "isDesktopOnly": true
+  "isDesktopOnly": true,
+  "authorUrl": "https://github.com/kudriiRR"
 }

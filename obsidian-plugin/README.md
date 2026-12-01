@@ -1,52 +1,97 @@
 # Router Preview
 
-Плагин показывает, как Obsidian Router обработает сохранённый файл или папку. В отчёте видны выбранные правила, порядок действий, итоговые пути и предупреждения. Предпросмотр рассчитывается локально с текущим YAML-профилем и файлом правил из хранилища.
+Router Preview is a desktop Obsidian interface for **Obsidian Router**, a separate Python script that organizes notes and attachments according to rules in your vault. The plugin shows which rules lead from a tag, a combination of tags, or a file extension to actions such as applying a template, moving a file, or cleaning up a trigger tag.
 
-## Установка
+Use Router Preview to understand a rule before relying on it, check what will happen to a saved file, and diagnose or edit rules without leaving Obsidian. The interface is currently in Russian. [Русская документация](./docs/ru.md)
 
-1. Подготовьте Python с зависимостями из [requirements.txt](../obsidian-router/requirements.txt) и профиль роутера для локального хранилища. Если роутер уже установлен по инструкции, можно взять Python из его виртуального окружения и соответствующий YAML из `obsidian-router/generated/configs/`.
-2. Скопируйте `manifest.json`, `main.js` и `styles.css` в папку `.obsidian/plugins/router-preview/` открытого хранилища. Эти файлы готовы к загрузке. Сборка не требуется.
-3. Перезапустите Obsidian и включите **Router Preview** в разделе плагинов сообщества. В настройках плагина укажите:
+![Routing graph in Obsidian showing template and move actions connected by arrows](./docs/images/workflow.png)
 
-   - **Python** — команда или полный путь к интерпретатору с зависимостями. В Windows это может быть `obsidian-router/.venv/Scripts/python.exe`, в Linux и macOS — `obsidian-router/.venv/bin/python`.
-   - **Точка входа роутера** — полный путь к `obsidian-router/app/main.py`.
-   - **Профиль хранилища** — полный путь к YAML, в котором `vault_path` совпадает с локальным путём открытого хранилища.
+## Required dependency
 
-Для контейнерного профиля с `vault_path: /vault` подготовьте локальный YAML-профиль с теми же правилами и путями, доступными настольному Obsidian.
+**Router Preview requires the separate [Obsidian Router script and repository](https://github.com/kudriiRR/Obsidian-Scripts)**, a local YAML profile, Python 3.10 or later, and the script's Python dependencies. Use the script from the `main` branch, which includes the graph, validation, scenarios, and journal commands used by this release. The Obsidian plugin and the Python router have separate installation steps. [Router setup and deployment guide](https://github.com/kudriiRR/Obsidian-Scripts/blob/main/obsidian-router/deploy.md)
 
-## Граф правил
+Use **Obsidian Desktop 1.15.1 or later**. The plugin launches a local Python process using the executable, script, and profile you select. The background file watcher can run separately. Preview, validation, graph, and scenario commands use the configuration and files on disk and work while the watcher is stopped. The watcher writes the real operations journal.
 
-В палитре команд выберите **Router Preview: Открыть граф маршрутизации**. Граф открывается во вкладке Obsidian. По умолчанию видны все цепочки действий по всем источникам. Сузить граф можно по источнику правил и начальному тегу, сочетанию тегов или расширению. Стрелки показывают порядок действий с учётом приоритета. Нажмите на имя шаблона или файла правил, чтобы открыть его в соседней вкладке.
+## Install and configure
 
-Кнопки находятся в правой части штатной панели вкладки. **Компактный список** переключает схему на однострочные цепочки. Разверните строку, чтобы увидеть шаги, приоритеты и ссылки. Выбранный вид сохраняется для хранилища. **Обновить правила** перечитывает источники и сохраняет выбранные фильтры. **Открыть в Canvas** переносит видимые цепочки в отдельную вкладку нативного Canvas. Каждое открытие создаёт редактируемый снимок `Граф маршрутизации.canvas` в корне хранилища. Если имя занято, к новому файлу добавляется номер. Для просмотра нужен включённый встроенный плагин Canvas.
+1. Download or clone [Obsidian-Scripts](https://github.com/kudriiRR/Obsidian-Scripts). Open its `obsidian-router` directory and follow its [deployment guide](https://github.com/kudriiRR/Obsidian-Scripts/blob/main/obsidian-router/deploy.md) to create a local profile. The setup menu is `python3 deploy/setup.py --menu` on Linux and `python .\deploy\setup.py --menu` in Windows PowerShell.
+2. Install the router's Python dependencies. The terminal setup menu offers to install them when you first start a profile. To prepare the environment separately, run the following from the `obsidian-router` directory.
 
-Колесо прокручивает граф по вертикали. Удерживайте Shift при прокрутке колесом над цепочкой, чтобы прокрутить её по горизонтали. Анимации и сглаживание колеса следуют системной настройке уменьшения движения.
+   | Platform | Commands |
+   | --- | --- |
+   | Linux or macOS | `python3 -m venv .venv` then `.venv/bin/python -m pip install -r requirements.txt` |
+   | Windows | `python -m venv .venv` then `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` |
 
-Граф показывает все найденные источники хранилища, включая вложенные. Действия из разных профилей показаны отдельно. Для правил по тегам схема начинается с выбранного набора тегов и учитывает статические теги шаблонов. Чтобы проверить обработку конкретной заметки с её свойствами и содержимым, используйте предпросмотр файла.
+3. Download `main.js`, `manifest.json`, and `styles.css` from the [latest Router Preview release](https://github.com/kudriiRR/router-preview/releases/latest). Copy all three to `<vault>/.obsidian/plugins/router-preview/`, using your vault’s custom config folder if you configured one.
+4. Restart Obsidian and enable **Router Preview** under **Settings → Community plugins**. Open the **Router Preview** settings and fill in these fields.
 
-## Инструменты правил
+   | Field | Value |
+   | --- | --- |
+   | Python | The executable with the dependencies installed. For a virtual environment, use the full path to `.venv/bin/python` or `.venv\Scripts\python.exe`. |
+   | Router entry point (Точка входа роутера) | The absolute path to `obsidian-router/app/main.py` from Obsidian-Scripts. |
+   | Vault profile (Профиль хранилища) | The absolute path to the YAML profile, often `obsidian-router/generated/configs/master.yaml`. Its `vault_path` must resolve to the vault opened in Obsidian. |
 
-| Команда в палитре Obsidian | Что делает |
+For a router deployed in Docker, use a separate **local** profile with the host's vault path for Router Preview. The app launches Python on the desktop, where a container-only path such as `/vault` is usually unavailable.
+
+## Try a rule
+
+1. In your vault, create the note `Templates/Meeting.md` and add a heading such as `## Agenda`.
+2. Add the table below to the active configuration. Put it in `_Routing.md` at the vault root or in a Markdown file inside the root `_Routing` folder. If the folder exists, it takes precedence over the default root file.
+
+   ```markdown
+   | Тег | Приоритет | Действие | Параметр |
+   | --- | ---: | --- | --- |
+   | #meeting | 100 | template_clean | Meeting |
+   | #meeting | 80 | move | Meetings/{year} |
+   ```
+
+3. Create and save a Markdown note containing `#meeting`. If you want to inspect it before the live router handles it, stop the router before saving or run a virtual test scenario.
+4. In the command palette (`Ctrl+P` or `Cmd+P`), search for **Router Preview** and run **Open routing graph** (`Открыть граф маршрутизации`). Select `#meeting`. The graph shows the template, then the move, then trigger-tag cleanup. Click **Meeting** to open the template in a separate tab.
+5. On the saved note, run **Preview routing of the open file** (`Предпросмотр маршрутизации открытого файла`). Read the proposed actions and destination. The live watcher applies the rules when you start it and create or edit an eligible file. [Routing syntax and actions](https://github.com/kudriiRR/Obsidian-Scripts#как-пользоваться)
+
+## Explore rules in Obsidian
+
+- **Graph.** The workspace tab shows all discovered rule sources, including nested profiles and files with no matching profile. Narrow the view by source and trigger. Use **Search workflows** (`Поиск по цепочкам`) to find tags, templates, action names, source files, or destinations. Click a template or file name to open it.
+- **Compact list.** Click the list icon in the tab toolbar. Each row shows the trigger and the ordered actions. Expand a row to inspect priorities, template tags, and links. Your choice of graph or list is saved in the vault.
+- **Canvas.** Click **Open in Canvas** in the tab toolbar to create an editable `.canvas` file with the currently visible workflows. Obsidian's core **Canvas** plugin must be enabled. Existing files are kept, with a numbered name used for a new copy. To update a managed board created by Router Preview 0.5.0 or later, open it and run `Обновить открытый Canvas маршрутизации`. The update uses the original filters and keeps the positions and sizes of existing managed cards.
+- **Refresh.** Use the circular-arrow button in the tab toolbar after editing rule files. The current filters remain selected. Use the wheel for vertical scrolling and Shift+wheel over a graph row for horizontal scrolling.
+
+![Compact list with an expanded rule and template link](./docs/images/compact-list.png)
+
+![Routing rule chains in Obsidian's native editable Canvas](./docs/images/canvas.png)
+
+## Preview, validate, and edit
+
+| Command as shown in the palette | Use it to |
 | --- | --- |
-| **Проверить все правила** | Подсвечивает отсутствующие шаблоны, неизвестные действия, неверные регулярные выражения и перекрытые перемещения по одинаковым или более общим условиям. Кнопка с путём открывает строку ошибки. |
-| **Редактировать правила** | Добавляет или изменяет строку в выбранном файле. Перед сохранением показывает Markdown. Если исходную строку уже изменили, редактор предложит открыть правило заново. |
-| **Тестовые сценарии** | Проверяет виртуальный файл с заданным именем, папкой и тегами. Сохраните результат как контрольный и повторите тест после правки правил, чтобы сравнить цепочку и итоговый путь. Можно проверить все сохранённые сценарии за один раз. |
-| **Журнал маршрутизации** | Показывает последние 100 действий основной и настроенных вложенных баз. Для перемещения и переименования доступна отмена, пока файл в ожидаемом месте и исходный путь свободен. |
-| **Обновить открытый Canvas маршрутизации** | Пересчитывает Canvas, созданный плагином версии 0.5.0 или новее. Использует сохранённые фильтры, сохраняет позиции и размеры существующих карточек, добавляет новые шаги. |
+| `Предпросмотр маршрутизации открытого файла` | Preview a saved file, inspect the proposed actions and final path, and learn why rules were skipped. Use the file explorer context menu `Предпросмотр маршрутизации` for one file or a folder. A folder preview includes eligible files in its subfolders. |
+| `Проверить все правила` | Check tables for missing templates, unknown actions, invalid priorities or regular expressions, and overridden moves. Click a path with a line number to open the corresponding rule. |
+| `Редактировать правила` | Choose a routing file and add or replace a row. Review the Markdown draft before saving. For existing rows, saving checks that the original line still matches the one opened in the editor. |
+| `Тестовые сценарии` | Provide a vault-relative path and tags for a virtual file. Save an expected result and compare it with later runs. Use `Проверить все сохранённые` to check every saved scenario after a rule change. |
+| `Журнал маршрутизации` | View the last 100 operations recorded by the running router, including configured nested profiles. Review the paths and rule details before undoing an eligible move or rename. |
 
-В графе используйте **Поиск по цепочкам** для поиска по тегу, шаблону, действию, имени файла правил или папке назначения. Поиск работает в схеме, компактном списке и при открытии Canvas.
+![Validation dialog with a missing template and a link to the rule line](./docs/images/validation.png)
 
-Для журнала используйте работающий роутер из той же версии репозитория. Он записывает действия локально в `.obsidian-router/history.jsonl` внутри каждого хранилища. Журнал содержит пути, правила и время операций. Отмена возвращает файл по исходному пути и сохраняет текущее содержимое. Для неё требуется поддержка жёстких ссылок файловой системой. После восстановления роутер ждёт следующего изменения файла.
+![Rule editor with a live Markdown preview](./docs/images/rule-editor.png)
 
-## Предпросмотр файла или папки
+![Saved scenario showing an updated destination and a comparison with the expected result](./docs/images/scenarios.png)
 
-- В палитре команд выберите **Предпросмотр маршрутизации открытого файла**. Отчёт показывает выбранные действия, недостающие теги, исключения профиля и перемещения, перекрытые более ранним правилом.
-- В проводнике Obsidian откройте контекстное меню файла или папки и выберите **Предпросмотр маршрутизации**. Для папки расчёт охватывает подпапки и учитывает занятые имена, в том числе запланированные переносы других файлов.
+## Local access and file changes
 
-Плагин предназначен для настольного Obsidian. Он запускает локальный процесс Python по запросу и показывает результат в диалоге. Сам процесс выполняет правила по тегам и расширениям, хранит расчётные изменения в памяти и читает сохранённые версии заметок с диска.
+Router Preview uses local Node.js APIs to start the user-configured Python executable and router script. The executable, script, and profile may live **outside the vault** and are read or executed from the paths you enter. The plugin passes the vault path and command arguments to the local script. It uses no remote services, analytics, or account sign-in while running.
 
-Ту же проверку можно запустить из терминала. Отчёт выводится в JSON.
+Graph, validation, preview, and scenario commands inspect rules and saved vault files. **Save rule** writes the selected routing file. **Open in Canvas** creates a vault file, and **Update Canvas** rewrites the managed board. The rule editor and Canvas use Obsidian's vault API. Plugin preferences, managed Canvas references, and saved scenario results are stored through Obsidian's plugin-data API.
 
-```text
-python -B obsidian-router/app/main.py --config "C:/path/to/profile.yaml" --preview "Inbox"
-```
+The background script stores operation history in `.obsidian-router/history.jsonl` within each vault root. The journal stores paths, rule details, and timestamps. Undo requires confirmation in the UI and succeeds when the destination file still matches the recorded state and the original path is free. The filesystem must support hard links. Undo restores the file's location and keeps the content produced by routing. The restored file is eligible for routing again after its next change.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Router Preview reports that it cannot start Python | Verify the Python executable and install the dependencies in that same environment. |
+| The graph is empty | Make sure the profile points to the open vault and that the vault has a supported `_Routing.md`, `_Routing/`, or custom routing source. Click **Refresh rules** after saving. |
+| The profile is rejected | Compare the profile's `vault_path` with the actual location of the vault. On the desktop, use the host path rather than one inside Docker. |
+| The journal is empty | Start the current Python watcher for that profile and trigger a rule on a test file. The journal records completed operations from this version onwards. |
+| Canvas opens as an unsupported file | Enable Obsidian's built-in Canvas plugin and reopen the saved `.canvas` file. |
+
+For issues with the plugin interface, use [Router Preview issues](https://github.com/kudriiRR/router-preview/issues). For the routing engine, deployment or platform support, use [Obsidian-Scripts issues](https://github.com/kudriiRR/Obsidian-Scripts/issues).
