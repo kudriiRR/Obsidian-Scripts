@@ -211,104 +211,121 @@ class RoutingWorkflowView extends ItemView {
 
     async onOpen() {
         this.contentEl.addClass("router-workflow");
+        const header = this.contentEl.createDiv({ cls: "router-workflow-header" });
+        header.createEl("h2", { text: "Граф маршрутизации" });
+        this.refreshButton = header.createEl("button", { text: "Обновить правила" });
+        this.refreshButton.addEventListener("click", () => void this.refresh());
+        this.body = this.contentEl.createDiv({ cls: "router-workflow-body" });
         await this.refresh();
     }
 
     async refresh() {
-        if (this.loading) return;
-        this.loading = true;
-        this.contentEl.empty();
-        this.contentEl.createEl("p", { cls: "router-workflow-message", text: "Читаю файлы правил…" });
+        if (this.refreshButton.disabled) return;
+        this.refreshButton.disabled = true;
+        this.body.setAttribute("aria-busy", "true");
         try {
-            const report = await this.plugin.readReport();
-            this.render(report);
+            this.render(await this.plugin.readReport());
         } catch (error) {
-            this.contentEl.empty();
-            this.contentEl.createEl("p", { cls: "router-workflow-message mod-warning", text: error.message });
-            this.reloadButton(this.contentEl);
+            this.body.empty();
+            this.body.createEl("p", { cls: "router-workflow-message mod-warning", text: error.message });
         } finally {
-            this.loading = false;
+            this.body.removeAttribute("aria-busy");
+            this.refreshButton.disabled = false;
         }
-    }
-
-    reloadButton(parent) {
-        const button = parent.createEl("button", { text: "Обновить правила" });
-        button.addEventListener("click", () => void this.refresh());
     }
 
     render(report) {
-        this.contentEl.empty();
-        const header = this.contentEl.createDiv({ cls: "router-workflow-header" });
-        header.createEl("h2", { text: "Граф маршрутизации" });
-        this.reloadButton(header);
+        this.body.empty();
         for (const warning of report.warnings) {
-            this.contentEl.createEl("p", { cls: "mod-warning", text: warning });
+            this.body.createEl("p", { cls: "mod-warning", text: warning });
         }
 
         this.groups = workflowGroups(report.files);
-        const firstGroup = this.groups.find(group => group.state === "active" && group.triggers.length) ?? this.groups[0];
-        if (!firstGroup) {
-            this.contentEl.createEl("p", { text: "В хранилище не найдено файлов правил." });
+        if (!this.groups.length) {
+            this.body.createEl("p", { text: "В хранилище не найдено файлов правил." });
             return;
         }
 
-        this.activeGroup = this.groups.find(group => group.key === this.groupKey) ?? firstGroup;
-        const filters = this.contentEl.createDiv({ cls: "router-workflow-filters" });
+        if (!this.groups.some(group => group.key === this.groupKey)) this.groupKey = "";
+        const filters = this.body.createDiv({ cls: "router-workflow-filters" });
         const source = filters.createEl("label");
         source.createSpan({ text: "Источник правил" });
         const sourceSelect = source.createEl("select");
+        sourceSelect.createEl("option", { value: "", text: "Все источники" });
         this.groups.forEach((group, index) => {
-            const name = group.scope === "." ? "Корень хранилища" : group.scope;
-            const label = group.state === "active" ? name : `${name} · ${group.files[0].split("/").at(-1)}`;
-            sourceSelect.createEl("option", { value: String(index), text: label });
+            sourceSelect.createEl("option", { value: String(index), text: this.sourceName(group) });
         });
-        sourceSelect.value = String(this.groups.indexOf(this.activeGroup));
+        if (this.groupKey) sourceSelect.value = String(this.groups.findIndex(group => group.key === this.groupKey));
 
         const trigger = filters.createEl("label");
         trigger.createSpan({ text: "Начальный тег, цепочка или расширение" });
         this.triggerSelect = trigger.createEl("select");
-        this.status = this.contentEl.createEl("p", { cls: "router-workflow-status" });
-        this.diagram = this.contentEl.createDiv({ cls: "router-workflow-diagram" });
+        this.status = this.body.createEl("p", { cls: "router-workflow-status", attr: { role: "status" } });
+        this.diagram = this.body.createDiv({ cls: "router-workflow-diagram" });
         sourceSelect.addEventListener("change", () => {
-            this.activeGroup = this.groups[Number(sourceSelect.value)];
+            this.groupKey = sourceSelect.value === "" ? "" : this.groups[Number(sourceSelect.value)].key;
             this.drawTriggerPicker();
         });
         this.triggerSelect.addEventListener("change", () => this.drawWorkflow());
         this.drawTriggerPicker();
     }
 
+    sourceName(group) {
+        const name = group.scope === "." ? "Корень хранилища" : group.scope;
+        return group.state === "active" ? name : `${name} · ${group.files[0].split("/").at(-1)}`;
+    }
+
+    visibleGroups() {
+        return this.groupKey ? this.groups.filter(group => group.key === this.groupKey) : this.groups;
+    }
+
     drawTriggerPicker() {
-        const group = this.activeGroup;
-        this.groupKey = group.key;
-        this.status.textContent = `${SOURCE_STATUS[group.state]} · Файлы правил: ${group.files.length}`;
+        const triggers = new Map();
+        for (const group of this.visibleGroups()) {
+            for (const trigger of group.triggers) triggers.set(trigger.key, trigger);
+        }
         this.triggerSelect.empty();
-        this.triggerSelect.disabled = group.triggers.length === 0;
-        for (const trigger of group.triggers) {
+        this.triggerSelect.createEl("option", { value: "", text: "Все условия" });
+        this.triggerSelect.disabled = triggers.size === 0;
+        for (const trigger of [...triggers.values()].sort((a, b) => a.label.localeCompare(b.label))) {
             this.triggerSelect.createEl("option", { value: trigger.key, text: trigger.label });
         }
-        if (group.triggers.some(trigger => trigger.key === this.triggerKey)) {
-            this.triggerSelect.value = this.triggerKey;
-        } else if (group.triggers.length) {
-            const plans = group.triggers.map(trigger => ({ trigger, steps: workflowSteps(group, trigger) }));
-            const completeExample = plans.find(({ steps }) =>
-                steps.some(step => step.template_path) && steps.some(step => step.action === "move"));
-            const templateExample = plans.find(({ steps }) => steps.some(step => step.template_path));
-            this.triggerSelect.value = (completeExample ?? templateExample ?? plans[0]).trigger.key;
-        }
+        this.triggerSelect.value = triggers.has(this.triggerKey) ? this.triggerKey : "";
         this.drawWorkflow();
     }
 
     drawWorkflow() {
-        const group = this.activeGroup;
-        const trigger = group.triggers.find(item => item.key === this.triggerSelect.value);
+        this.triggerKey = this.triggerSelect.value;
         this.diagram.empty();
-        if (!trigger) {
-            this.diagram.createEl("p", { text: "В этом источнике нет правил по тегам или расширениям." });
-            return;
-        }
+        let count = 0;
+        let sources = 0;
+        let files = 0;
+        for (const group of this.visibleGroups()) {
+            const triggers = this.triggerKey ? group.triggers.filter(trigger => trigger.key === this.triggerKey) : group.triggers;
+            if (this.triggerKey && !triggers.length) continue;
+            sources++;
+            files += group.files.length;
+            count += triggers.length;
 
-        this.triggerKey = trigger.key;
-        const graph = this.diagram.createDiv({ cls: "router-workflow-flow" });
+            const section = this.diagram.createEl("section", { cls: "router-workflow-source" });
+            const heading = section.createDiv({ cls: "router-workflow-source-heading" });
+            heading.createEl("h3", { text: this.sourceName(group) });
+            heading.createSpan({ text: SOURCE_STATUS[group.state] });
+            if (!triggers.length) {
+                section.createEl("p", { text: "Нет правил по тегам или расширениям." });
+                continue;
+            }
+            for (const trigger of triggers) this.drawRoute(section, group, trigger);
+        }
+        this.status.textContent = `Источники: ${sources} · Файлы правил: ${files} · Цепочки действий: ${count}`;
+    }
+
+    drawRoute(section, group, trigger) {
+        const lane = section.createDiv({
+            cls: "router-workflow-lane",
+            attr: { tabindex: "0", "aria-label": `Цепочка действий для ${trigger.label}` },
+        });
+        const graph = lane.createDiv({ cls: "router-workflow-flow" });
         const start = graph.createDiv({ cls: "router-workflow-node is-trigger" });
         const heading = start.createDiv({ cls: "router-workflow-node-heading" });
         addIcon(heading, trigger.ext ? "file" : "tag");

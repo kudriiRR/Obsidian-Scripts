@@ -233,24 +233,41 @@
     margin-top: 16px;
 }
 
-.router-workflow {
+.router-workflow,
+.router-workflow-body {
     display: flex;
     flex-direction: column;
     gap: 14px;
     min-height: 0;
+}
+
+.router-workflow {
     padding: 18px 22px;
 }
 
-.router-workflow-header,
+.router-workflow-body {
+    flex: 1;
+}
+
+.router-workflow-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: 12px;
+}
+
+.router-workflow-header button {
+    justify-self: end;
+    width: auto;
+    margin: 0;
+    white-space: nowrap;
+}
+
 .router-workflow-filters {
     display: flex;
     align-items: flex-start;
     flex-wrap: wrap;
     gap: 12px 16px;
-}
-
-.router-workflow-header {
-    justify-content: space-between;
 }
 
 .router-workflow-header h2 {
@@ -280,13 +297,45 @@
 
 .router-workflow-diagram {
     flex: 1;
-    min-height: 200px;
-    overflow: auto;
+    min-height: 0;
+    overflow-y: auto;
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--radius-m);
-    padding: 24px;
+    padding: 16px;
     background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px);
     background-size: 19px 19px;
+}
+
+.router-workflow-source + .router-workflow-source {
+    margin-top: 20px;
+}
+
+.router-workflow-source-heading {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin: 0 0 6px;
+}
+
+.router-workflow-source-heading h3 {
+    margin: 0;
+    font-size: var(--font-ui-medium);
+}
+
+.router-workflow-source-heading span {
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+}
+
+.router-workflow-lane {
+    overflow-x: auto;
+    padding: 0 0 9px;
+}
+
+.router-workflow-lane + .router-workflow-lane {
+    border-top: 1px solid var(--background-modifier-border);
+    padding-top: 8px;
 }
 
 .router-workflow-flow {
