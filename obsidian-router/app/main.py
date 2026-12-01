@@ -10,6 +10,7 @@ from watchdog.observers.polling import PollingObserver
 from handler import TagRouterHandler
 from archiver import DateNoteArchiver
 from preview import print_preview
+from routing_graph import print_routing_graph
 
 logging.basicConfig(
     level=logging.INFO,
@@ -21,13 +22,23 @@ logger = logging.getLogger("TagRouter")
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Obsidian Router")
     parser.add_argument("--config", type=Path, default=os.getenv("CONFIG_FILE", "/config/config.yaml"))
-    parser.add_argument("--preview", type=Path, metavar="PATH", help="Предпросмотр файла или папки")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--routing-graph", action="store_true", help="Граф правил хранилища в JSON")
+    mode.add_argument("--preview", type=Path, metavar="PATH", help="Предпросмотр файла или папки")
     parser.add_argument("--vault", type=Path, help="Ожидаемый путь к хранилищу для предпросмотра")
     args = parser.parse_args(argv)
     config_path = args.config.expanduser()
     if not config_path.is_file():
         logger.error("Файл конфигурации не найден: %s", config_path.resolve())
         return 2
+
+    if args.routing_graph:
+        try:
+            print_routing_graph(config_path, args.vault)
+        except (OSError, ValueError) as exc:
+            logger.error("Не удалось прочитать правила для графа: %s", exc)
+            return 2
+        return 0
 
     if args.preview is not None:
         try:

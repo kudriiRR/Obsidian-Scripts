@@ -232,3 +232,123 @@
     justify-content: flex-end;
     margin-top: 16px;
 }
+
+.router-graph-modal {
+    width: min(1050px, 94vw);
+    max-height: 90vh;
+}
+
+.router-graph-modal .modal-title {
+    margin-bottom: 12px;
+}
+
+.router-graph-toolbar,
+.router-graph-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.router-graph-toolbar {
+    justify-content: space-between;
+    margin-bottom: 10px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.router-graph-controls button {
+    display: inline-flex;
+    padding: 6px;
+}
+
+.router-graph-controls svg {
+    width: 16px;
+    height: 16px;
+}
+
+.router-graph-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 215px;
+    gap: 12px;
+}
+
+.router-graph-layout canvas {
+    display: block;
+    width: 100%;
+    height: min(56vh, 550px);
+    border-radius: var(--radius-m);
+    border: 1px solid var(--background-modifier-border);
+    background-color: var(--background-primary);
+    background-image: radial-gradient(var(--background-modifier-border) 1px, transparent 1px);
+    background-size: 19px 19px;
+    cursor: grab;
+    touch-action: none;
+}
+
+.router-graph-layout canvas:active {
+    cursor: grabbing !important;
+}
+
+.router-graph-layout canvas:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+}
+
+.router-graph-inspector {
+    min-width: 0;
+    padding: 12px;
+    border-radius: var(--radius-m);
+    background: var(--background-secondary);
+    overflow: auto;
+    max-height: min(56vh, 550px);
+    overflow-wrap: anywhere;
+}
+
+.router-graph-inspector select {
+    width: 100%;
+    margin-bottom: 12px;
+}
+
+.router-graph-inspector h3 {
+    margin: 4px 0 8px;
+    font-size: var(--font-ui-medium);
+}
+
+.router-graph-inspector dt,
+.router-graph-inspector small {
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.router-graph-inspector dd {
+    margin: 0 0 8px;
+}
+
+.router-graph-legend {
+    display: grid;
+    gap: 7px;
+    padding-top: 10px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.router-graph-legend div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.router-graph-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+
+@media (max-width: 720px) {
+    .router-graph-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .router-graph-legend {
+        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    }
+}

@@ -108,6 +108,12 @@ def extract_all_tags(filepath: Path, files: RoutingFiles | None = None) -> set[s
     return tags
 
 
+def resolve_routing_source(root: Path, settings: dict) -> tuple[Path, Path | None]:
+    note = settings.get("routing_note", "_Routing.md")
+    folder = settings.get("routing_folder", "_Routing" if note == "_Routing.md" else None)
+    return (root / note).resolve(), (root / folder).resolve() if folder else None
+
+
 def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict], dict[str, list[str]]]:
     """
     Парсит таблицы маршрутизации и определения цепочек в _Routing.md:
@@ -122,6 +128,8 @@ def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict], dict[s
 
 def parse_routing_sources(
     path: Path,
+    *,
+    by_file: dict[Path, dict] | None = None,
 ) -> tuple[tuple[list[dict], list[dict], dict[str, list[str]]], dict]:
     """Read each source once, then resolve named chains across all sources."""
     files = sorted(
@@ -131,22 +139,29 @@ def parse_routing_sources(
     contents = []
     for file in files:
         try:
-            contents.append(file.read_text(encoding="utf-8-sig"))
+            contents.append((file, file.read_text(encoding="utf-8-sig")))
         except FileNotFoundError:
             continue
 
     chains: dict[str, list[str]] = {}
-    for content in contents:
+    for _, content in contents:
         chains.update(parse_chain_definitions(content))
 
     tag_routes: list[dict] = []
     ext_routes: list[dict] = []
     settings = parse_settings("")
-    for content in contents:
+    for file, content in contents:
         tags, extensions = parse_tables(content, chains)
         tag_routes.extend(tags)
         ext_routes.extend(extensions)
-        settings.update(parse_settings(content, defaults=False))
+        local_settings = parse_settings(content, defaults=False)
+        settings.update(local_settings)
+        if by_file is not None:
+            by_file[file] = {
+                "rules": tags + extensions,
+                "chains": parse_chain_definitions(content),
+                "settings": local_settings,
+            }
 
     tag_routes.sort(key=lambda route: (route["priority"], len(route.get("tags", []))), reverse=True)
     ext_routes.sort(key=lambda route: route["priority"], reverse=True)

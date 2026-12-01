@@ -11,6 +11,7 @@ from route_files import RoutingFiles
 from parsers import (
     extract_all_tags,
     parse_routing_sources,
+    resolve_routing_source,
     parse_settings,
 )
 from templates import strip_tags_from_note
@@ -25,10 +26,7 @@ class TagRouterHandler(FileSystemEventHandler):
 
         self.vault_root = Path(cfg.get("vault_path", "/vault")).resolve()
         self.files = files or RoutingFiles()
-        routing_note = cfg.get("routing_note", "_Routing.md")
-        self.routing_note = (self.vault_root / routing_note).resolve()
-        folder = cfg.get("routing_folder", "_Routing" if routing_note == "_Routing.md" else None)
-        self.routing_folder = (self.vault_root / folder).resolve() if folder else None
+        self.routing_note, self.routing_folder = resolve_routing_source(self.vault_root, cfg)
         self.debounce = float(cfg.get("debounce_seconds", 3.0))
         self.archive_interval = float(cfg.get("date_archive_interval_seconds", 60.0))
         self.ignore_globs: list[str] = cfg.get("ignore_globs", [])
@@ -64,10 +62,14 @@ class TagRouterHandler(FileSystemEventHandler):
         with self.reload_lock:
             self._reload_routes()
 
-    def _reload_routes(self):
-        source = self.routing_note
+    @property
+    def routing_source(self) -> Path:
         if self.routing_folder is not None and self.routing_folder.is_dir():
-            source = self.routing_folder
+            return self.routing_folder
+        return self.routing_note
+
+    def _reload_routes(self):
+        source = self.routing_source
         try:
             (new_tag_routes, new_ext_routes, new_chains), new_settings = parse_routing_sources(source)
         except (OSError, UnicodeError):
