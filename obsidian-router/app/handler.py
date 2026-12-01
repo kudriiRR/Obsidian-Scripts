@@ -7,6 +7,7 @@ from watchdog.events import FileSystemEventHandler
 
 from actions import ACTIONS
 from frontmatter import WRITE_TEMP_PREFIX
+from route_files import RoutingFiles
 from parsers import (
     extract_all_tags,
     parse_routing_tables,
@@ -18,11 +19,12 @@ logger = logging.getLogger("TagRouter")
 
 
 class TagRouterHandler(FileSystemEventHandler):
-    def __init__(self, config_path: Path):
+    def __init__(self, config_path: Path, files: RoutingFiles | None = None):
         with open(config_path, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
 
         self.vault_root = Path(cfg.get("vault_path", "/vault")).resolve()
+        self.files = files or RoutingFiles()
         self.routing_note = (self.vault_root / cfg.get("routing_note", "_Routing.md")).resolve()
         self.debounce = float(cfg.get("debounce_seconds", 3.0))
         self.archive_interval = float(cfg.get("date_archive_interval_seconds", 60.0))
@@ -151,20 +153,21 @@ class TagRouterHandler(FileSystemEventHandler):
         with self.lock:
             self.timers.pop(str(resolved), None)
 
-        if not resolved.exists():
-            return
+        if not self.files.exists(resolved):
+            logger.debug("Файл отсутствует: %s", resolved)
+            return resolved
 
         if resolved == self.routing_note:
             self.reload_routes()
-            return
+            return resolved
 
         if self.is_ignored(resolved):
-            return
+            logger.debug("Файл пропущен согласно исключениям профиля")
+            return resolved
 
         if resolved.suffix.lower() == ".md":
-            self._process_markdown(resolved)
-        else:
-            self._process_extension(resolved)
+            return self._process_markdown(resolved)
+        return self._process_extension(resolved)
 
     @staticmethod
     def _route_matches(route: dict, note_tags: set[str]) -> bool:
@@ -173,10 +176,12 @@ class TagRouterHandler(FileSystemEventHandler):
             return False
         return all(t in note_tags for t in required_tags)
 
-    def _process_markdown(self, resolved: Path):
-        note_tags = extract_all_tags(resolved)
+    def _process_markdown(self, resolved: Path) -> Path | None:
+        note_tags = extract_all_tags(resolved, self.files)
         if not note_tags:
-            return
+            logger.debug("Теги для маршрутизации не найдены")
+            return resolved
+        logger.debug("Теги заметки: %s", ", ".join(sorted(note_tags)))
 
         with self.lock:
             current_routes = list(self.tag_routes)
@@ -199,6 +204,10 @@ class TagRouterHandler(FileSystemEventHandler):
                     continue
                 move_executed = True
 
+            logger.debug(
+                "Правило %s (%d): %s %s",
+                " + ".join(f"#{tag}" for tag in route_tags), route["priority"], action_name, route["target"],
+            )
             # Если действие само является просто очисткой триггер-тега (или всей цепочки) без других операций
             if action_name == "strip_tag" and (not route["target"] or route["target"].strip() == "-"):
                 tags_to_strip.extend(route_tags)
@@ -218,18 +227,24 @@ class TagRouterHandler(FileSystemEventHandler):
                 tags_to_strip.extend(route_tags)
 
             # После наложения шаблона в заметке могли появиться новые постоянные теги — перечитываем
-            if action_name in ("template", "apply_template") and current_path.exists():
-                note_tags = extract_all_tags(current_path)
+            if action_name in ("template", "apply_template") and self.files.exists(current_path):
+                new_tags = extract_all_tags(current_path, self.files)
+                added = new_tags - note_tags
+                if added:
+                    logger.debug("Добавлены теги: %s", ", ".join(sorted(added)))
+                note_tags = new_tags
 
         # 2. В самом конце цепочки стираем все сработавшие одноразовые теги
-        if current_path and current_path.exists() and tags_to_strip:
+        if current_path and self.files.exists(current_path) and tags_to_strip:
             self.mark_temp_ignored(current_path)
-            strip_tags_from_note(current_path, set(tags_to_strip))
+            strip_tags_from_note(current_path, set(tags_to_strip), self.files)
 
-    def _process_extension(self, resolved: Path):
+        return current_path
+
+    def _process_extension(self, resolved: Path) -> Path | None:
         ext = resolved.suffix.lower()
         if not ext:
-            return
+            return resolved
 
         with self.lock:
             current_ext_routes = list(self.ext_routes)
@@ -247,6 +262,7 @@ class TagRouterHandler(FileSystemEventHandler):
                     continue
                 move_executed = True
 
+            logger.debug("Правило %s (%d): %s %s", ext, route["priority"], action_name, route["target"])
             action_func = ACTIONS.get(action_name)
             if not action_func:
                 logger.warning(f"Неизвестное действие '{action_name}' для расширения {ext}")
@@ -255,3 +271,4 @@ class TagRouterHandler(FileSystemEventHandler):
             current_path = action_func(current_path, self.vault_root, route["target"], self)
             if current_path is None:
                 break
+        return current_path

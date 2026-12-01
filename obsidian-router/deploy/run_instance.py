@@ -8,12 +8,11 @@ import logging
 from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
-import runpy
 import sys
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-MAIN_SCRIPT = PROJECT_DIR / "app" / "main.py"
+APP_DIR = PROJECT_DIR / "app"
 
 
 def main() -> int:
@@ -42,8 +41,10 @@ def main() -> int:
             handlers=[handler],
         )
 
-    runpy.run_path(str(MAIN_SCRIPT), run_name="__main__")
-    return 0
+    sys.path.insert(0, str(APP_DIR))
+    from main import main as run_router
+
+    return run_router(["--config", str(config_path)])
 
 
 if __name__ == "__main__":

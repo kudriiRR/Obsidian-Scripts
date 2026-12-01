@@ -1,0 +1,9 @@
+{
+  "id": "router-preview",
+  "name": "Router Preview",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Preview the routing rules for a file or folder using the local Python router.",
+  "author": "kudriiRR",
+  "isDesktopOnly": true
+}

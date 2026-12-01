@@ -5,8 +5,9 @@ from pathlib import Path
 from datetime import datetime, timedelta
 import yaml
 
-from frontmatter import FrontmatterError, normalize_tag_list, split_frontmatter, write_note
+from frontmatter import FrontmatterError, normalize_tag_list, split_frontmatter
 from parsers import CODE_BLOCK_RE
+from route_files import RoutingFiles
 
 logger = logging.getLogger("TagRouter")
 
@@ -101,7 +102,10 @@ def _split_args(args_str: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def render_templater_expr(expr: str, filepath: Path, vault_root: Path, now: datetime) -> str | None:
+def render_templater_expr(
+    expr: str, filepath: Path, vault_root: Path, now: datetime, files: RoutingFiles | None = None
+) -> str | None:
+    files = files or RoutingFiles()
     clean = expr.strip()
 
     if clean.startswith("tp.file.cursor"):
@@ -136,7 +140,7 @@ def render_templater_expr(expr: str, filepath: Path, vault_root: Path, now: date
         args = _split_args(m_cdate.group(1))
         fmt = args[0] if args else "YYYY-MM-DD HH:mm"
         try:
-            ctime = datetime.fromtimestamp(filepath.stat().st_ctime)
+            ctime = datetime.fromtimestamp(files.timestamp(filepath, "st_ctime"))
         except Exception:
             ctime = now
         return format_dt(ctime, fmt, "YYYY-MM-DD HH:mm")
@@ -146,7 +150,7 @@ def render_templater_expr(expr: str, filepath: Path, vault_root: Path, now: date
         args = _split_args(m_mdate.group(1))
         fmt = args[0] if args else "YYYY-MM-DD HH:mm"
         try:
-            mtime = datetime.fromtimestamp(filepath.stat().st_mtime)
+            mtime = datetime.fromtimestamp(files.timestamp(filepath, "st_mtime"))
         except Exception:
             mtime = now
         return format_dt(mtime, fmt, "YYYY-MM-DD HH:mm")
@@ -188,8 +192,11 @@ def render_templater_expr(expr: str, filepath: Path, vault_root: Path, now: date
     return None
 
 
-def render_template_string(text: str, filepath: Path, vault_root: Path, now: datetime | None = None) -> str:
+def render_template_string(
+    text: str, filepath: Path, vault_root: Path, now: datetime | None = None, files: RoutingFiles | None = None
+) -> str:
     now = now or datetime.now()
+    files = files or RoutingFiles()
 
     def repl_double(match: re.Match) -> str:
         kind = match.group(1).lower()
@@ -224,7 +231,7 @@ def render_template_string(text: str, filepath: Path, vault_root: Path, now: dat
     def repl_templater(match: re.Match) -> str:
         full_tag = match.group(0)
         expr = match.group(1)
-        val = render_templater_expr(expr, filepath, vault_root, now)
+        val = render_templater_expr(expr, filepath, vault_root, now, files)
         if val is None:
             return full_tag
         if full_tag.startswith("<%-") or full_tag.startswith("<%_"):
@@ -236,7 +243,10 @@ def render_template_string(text: str, filepath: Path, vault_root: Path, now: dat
     return TEMPLATER_TAG_RE.sub(repl_templater, rendered)
 
 
-def resolve_template_file(vault_root: Path, templates_folder: str, template_target: str) -> Path | None:
+def resolve_template_file(
+    vault_root: Path, templates_folder: str, template_target: str, files: RoutingFiles | None = None
+) -> Path | None:
+    files = files or RoutingFiles()
     clean_target = template_target.strip().strip("/")
     if not clean_target:
         return None
@@ -251,7 +261,7 @@ def resolve_template_file(vault_root: Path, templates_folder: str, template_targ
             candidates.append(p.with_suffix(".md"))
 
     for cand in candidates:
-        if (vault_root in cand.parents or cand == vault_root) and cand.is_file():
+        if (vault_root in cand.parents or cand == vault_root) and files.is_file(cand):
             return cand
 
     return None
@@ -261,19 +271,21 @@ def apply_template_to_note(
     filepath: Path,
     template_path: Path,
     vault_root: Path,
+    files: RoutingFiles | None = None,
 ) -> bool:
-    if not filepath.exists() or not template_path.exists():
+    files = files or RoutingFiles()
+    if not files.exists(filepath) or not files.exists(template_path):
         return False
 
     try:
-        note_raw = filepath.read_text(encoding="utf-8")
-        tpl_raw = template_path.read_text(encoding="utf-8")
+        note_raw = files.read(filepath).replace("\r\n", "\n").replace("\r", "\n")
+        tpl_raw = files.read(template_path).replace("\r\n", "\n").replace("\r", "\n")
     except Exception as e:
         logger.error(f"[TEMPLATE] Ошибка чтения файла/шаблона: {e}")
         return False
 
     now = datetime.now()
-    tpl_rendered = render_template_string(tpl_raw, filepath, vault_root, now)
+    tpl_rendered = render_template_string(tpl_raw, filepath, vault_root, now, files)
 
     try:
         template = split_frontmatter(tpl_rendered)
@@ -334,16 +346,19 @@ def apply_template_to_note(
 
     try:
         bom = "\ufeff" if note_raw.startswith("\ufeff") else ""
-        filepath.write_text(bom + new_content, encoding="utf-8")
+        files.write_template(filepath, bom + new_content)
         return True
     except Exception as e:
         logger.error(f"[TEMPLATE] Ошибка записи {filepath.name}: {e}")
         return False
 
 
-def strip_tags_from_note(filepath: Path, tags_to_remove: set[str] | list[str]) -> bool:
+def strip_tags_from_note(
+    filepath: Path, tags_to_remove: set[str] | list[str], files: RoutingFiles | None = None
+) -> bool:
     """Удаляет список одноразовых тегов из YAML frontmatter и из тела заметки (вне блоков кода)."""
-    if not filepath.exists() or filepath.suffix.lower() != ".md":
+    files = files or RoutingFiles()
+    if not files.exists(filepath) or filepath.suffix.lower() != ".md":
         return False
 
     targets = {str(tag).strip().lstrip("#").lower() for tag in tags_to_remove}
@@ -352,7 +367,7 @@ def strip_tags_from_note(filepath: Path, tags_to_remove: set[str] | list[str]) -
         return False
 
     try:
-        content = filepath.read_bytes().decode("utf-8")
+        content = files.read(filepath)
         note = split_frontmatter(content)
         updates = {}
         for key in ("tags", "tag"):
@@ -371,7 +386,7 @@ def strip_tags_from_note(filepath: Path, tags_to_remove: set[str] | list[str]) -
             return False
 
         updated = note.render(body=body, source=note.with_tags(updates))
-        write_note(filepath, content, updated)
+        files.write(filepath, content, updated)
     except (FrontmatterError, OSError, UnicodeError) as exc:
         logger.warning("[CLEAN_TAG] Пропускаю %s: %s", filepath.name, exc)
         return False
@@ -380,6 +395,6 @@ def strip_tags_from_note(filepath: Path, tags_to_remove: set[str] | list[str]) -
     return True
 
 
-def remove_tag_from_note(filepath: Path, tag: str) -> bool:
+def remove_tag_from_note(filepath: Path, tag: str, files: RoutingFiles | None = None) -> bool:
     """Алиас для одиночного удаления тега при вызове из actions.py."""
-    return strip_tags_from_note(filepath, {tag})
+    return strip_tags_from_note(filepath, {tag}, files)

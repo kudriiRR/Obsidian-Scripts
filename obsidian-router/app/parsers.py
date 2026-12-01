@@ -4,6 +4,7 @@ from pathlib import Path
 from datetime import date
 
 from frontmatter import FrontmatterError, normalize_tag_list, split_frontmatter
+from route_files import RoutingFiles
 
 logger = logging.getLogger("TagRouter")
 
@@ -89,11 +90,11 @@ def parse_chain_definitions(content: str) -> dict[str, list[str]]:
     return chains
 
 
-def extract_all_tags(filepath: Path) -> set[str]:
+def extract_all_tags(filepath: Path, files: RoutingFiles | None = None) -> set[str]:
     """Извлекает теги из YAML frontmatter и #теги из текста заметки."""
     tags: set[str] = set()
     try:
-        note = split_frontmatter(filepath.read_bytes().decode("utf-8"))
+        note = split_frontmatter((files or RoutingFiles()).read(filepath))
     except (FrontmatterError, OSError, UnicodeError) as exc:
         logger.warning("Пропускаю %s: %s", filepath.name, exc)
         return tags

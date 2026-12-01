@@ -1,5 +1,4 @@
 import re
-import shutil
 import logging
 from pathlib import Path
 from datetime import datetime
@@ -52,17 +51,16 @@ def action_move(filepath: Path, vault_root: Path, target: str, handler: "TagRout
     if filepath.parent == dest_dir:
         return filepath
 
-    dest_dir.mkdir(parents=True, exist_ok=True)
     new_path = dest_dir / filepath.name
 
     counter = 1
-    while new_path.exists():
+    while handler.files.exists(new_path):
         new_path = dest_dir / f"{filepath.stem}_{counter}{filepath.suffix}"
         counter += 1
 
     handler.mark_temp_ignored(filepath)
     handler.mark_temp_ignored(new_path)
-    shutil.move(str(filepath), str(new_path))
+    handler.files.move(filepath, new_path)
     logger.info(f"[MOVE] {filepath.relative_to(vault_root)} -> {new_path.relative_to(vault_root)}")
     return new_path
 
@@ -83,13 +81,13 @@ def action_apply_template(filepath: Path, vault_root: Path, target: str, handler
     elif hasattr(handler, "global_settings") and isinstance(handler.global_settings, dict):
         tpl_folder_rel = handler.global_settings.get("templates_folder", "Templates")
 
-    tpl_path = resolve_template_file(vault_root, tpl_folder_rel, tpl_name)
+    tpl_path = resolve_template_file(vault_root, tpl_folder_rel, tpl_name, handler.files)
     if not tpl_path:
         logger.warning(f"[TEMPLATE] Шаблон не найден или вне хранилища: '{tpl_name}'")
         return filepath
 
     handler.mark_temp_ignored(filepath)
-    ok = apply_template_to_note(filepath, tpl_path, vault_root)
+    ok = apply_template_to_note(filepath, tpl_path, vault_root, handler.files)
     if ok:
         logger.info(f"[TEMPLATE] Применён шаблон '{tpl_path.name}' к {filepath.relative_to(vault_root)}")
     return filepath
@@ -105,7 +103,7 @@ def action_strip_tag(filepath: Path, vault_root: Path, target: str, handler: "Ta
         return filepath
 
     handler.mark_temp_ignored(filepath)
-    if remove_tag_from_note(filepath, tag_to_remove):
+    if remove_tag_from_note(filepath, tag_to_remove, handler.files):
         logger.info(f"[STRIP_TAG] Удалён тег '{tag_to_remove}' из {filepath.name}")
     return filepath
 
@@ -120,13 +118,13 @@ def action_rename_prefix(filepath: Path, vault_root: Path, target: str, handler:
     new_path = filepath.with_name(new_name)
 
     counter = 1
-    while new_path.exists():
+    while handler.files.exists(new_path):
         new_path = filepath.with_name(f"{prefix}{filepath.stem}_{counter}{filepath.suffix}")
         counter += 1
 
     handler.mark_temp_ignored(filepath)
     handler.mark_temp_ignored(new_path)
-    filepath.rename(new_path)
+    handler.files.rename(filepath, new_path)
     logger.info(f"[RENAME] {filepath.name} -> {new_path.name}")
     return new_path
 
@@ -144,13 +142,13 @@ def action_rename_regex(filepath: Path, vault_root: Path, target: str, handler: 
 
     new_path = filepath.with_name(f"{new_stem}{filepath.suffix}")
     counter = 1
-    while new_path.exists():
+    while handler.files.exists(new_path):
         new_path = filepath.with_name(f"{new_stem}_{counter}{filepath.suffix}")
         counter += 1
 
     handler.mark_temp_ignored(filepath)
     handler.mark_temp_ignored(new_path)
-    filepath.rename(new_path)
+    handler.files.rename(filepath, new_path)
     logger.info(f"[RENAME_REGEX] {filepath.name} -> {new_path.name}")
     return new_path
 
@@ -158,18 +156,17 @@ def action_rename_regex(filepath: Path, vault_root: Path, target: str, handler: 
 @register_action("trash")
 def action_trash(filepath: Path, vault_root: Path, target: str, handler: "TagRouterHandler") -> Path | None:
     trash_dir = vault_root / ".trash"
-    trash_dir.mkdir(parents=True, exist_ok=True)
     new_path = trash_dir / filepath.name
 
     counter = 1
-    while new_path.exists():
+    while handler.files.exists(new_path):
         new_path = trash_dir / f"{filepath.stem}_{counter}{filepath.suffix}"
         counter += 1
 
     rel = filepath.relative_to(vault_root)
     handler.mark_temp_ignored(filepath)
     handler.mark_temp_ignored(new_path)
-    shutil.move(str(filepath), str(new_path))
+    handler.files.move(filepath, new_path)
     logger.info(f"[TRASH] {rel} -> .trash/{new_path.name}")
     return None
 
@@ -178,6 +175,6 @@ def action_trash(filepath: Path, vault_root: Path, target: str, handler: "TagRou
 def action_delete(filepath: Path, vault_root: Path, target: str, handler: "TagRouterHandler") -> Path | None:
     handler.mark_temp_ignored(filepath)
     rel = filepath.relative_to(vault_root)
-    filepath.unlink(missing_ok=True)
+    handler.files.delete(filepath)
     logger.info(f"[DELETE] {rel}")
     return None
