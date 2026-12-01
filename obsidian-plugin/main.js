@@ -6,6 +6,7 @@ const DEFAULT_SETTINGS = {
     python: process.platform === "win32" ? "python" : "python3",
     router: "",
     profile: "",
+    displayMode: "graph",
 };
 
 const STATUSES = {
@@ -144,6 +145,10 @@ const SOURCE_STATUS = {
     unconfigured: "Профиль для папки не найден",
 };
 
+function describeAction(action) {
+    return Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : [action, "circle-alert"];
+}
+
 function workflowGroups(files) {
     const groups = new Map();
     for (const file of files) {
@@ -211,7 +216,7 @@ function canvasLink(label, path) {
 }
 
 function canvasStep(rule) {
-    const title = Object.hasOwn(ACTIONS, rule.action) ? ACTIONS[rule.action][0] : rule.action;
+    const [title] = describeAction(rule.action);
     const template = rule.action === "template" || rule.action === "apply_template";
     const target = rule.target.trim();
     const lines = [`### ${markdownText(title)}`];
@@ -342,10 +347,35 @@ class RoutingWorkflowView extends ItemView {
     async onOpen() {
         this.contentEl.addClass("router-workflow");
         this.refreshButton = this.addAction("refresh-cw", "Обновить правила", () => void this.refresh());
+        this.modeButton = this.addAction("list", "Компактный список", () => void this.toggleDisplayMode());
+        this.modeButton.addClass("router-workflow-mode-action");
+        this.updateDisplayMode();
         this.canvasButton = this.addAction("layout-dashboard", "Открыть в Canvas", () => void this.openCanvas());
         this.canvasButton.addClass("router-workflow-canvas-action");
         this.body = this.contentEl.createDiv({ cls: "router-workflow-body" });
         await this.refresh();
+    }
+
+    updateDisplayMode() {
+        const compact = this.plugin.settings.displayMode === "list";
+        this.modeButton.setAttribute("aria-pressed", String(compact));
+        this.contentEl.classList.toggle("router-workflow-compact", compact);
+    }
+
+    async toggleDisplayMode() {
+        if (this.savingDisplayMode) return;
+        this.plugin.settings.displayMode = this.plugin.settings.displayMode === "list" ? "graph" : "list";
+        this.updateDisplayMode();
+        if (this.groups?.length) this.drawWorkflow();
+
+        this.savingDisplayMode = true;
+        try {
+            await this.plugin.saveData(this.plugin.settings);
+        } catch (error) {
+            new Notice("Не удалось сохранить режим отображения. " + error.message, 8000);
+        } finally {
+            this.savingDisplayMode = false;
+        }
     }
 
     async refresh() {
@@ -490,9 +520,61 @@ class RoutingWorkflowView extends ItemView {
                 section.createEl("p", { text: "Нет правил по тегам или расширениям." });
                 continue;
             }
-            for (const trigger of triggers) this.drawRoute(section, group, trigger);
+            for (const trigger of triggers) {
+                if (this.plugin.settings.displayMode === "list") this.drawCompactRoute(section, group, trigger);
+                else this.drawRoute(section, group, trigger);
+            }
         }
         this.status.textContent = `Источники: ${sources} · Файлы правил: ${files} · Цепочки действий: ${count}`;
+    }
+
+    drawCompactRoute(section, group, trigger) {
+        const steps = workflowSteps(group, trigger);
+        const row = section.createEl("details", { cls: "router-workflow-compact-row" });
+        const summary = row.createEl("summary");
+        const label = summary.createSpan({ cls: "router-workflow-compact-label" });
+        addIcon(label, "chevron-right");
+        label.createSpan({ text: trigger.label, attr: { title: trigger.label } });
+        const sequence = steps.map(rule => {
+            const [action] = describeAction(rule.action);
+            const target = rule.target.trim();
+            return target && target !== "-" ? `${action} · ${target}` : action;
+        }).join(" → ");
+        summary.createSpan({
+            cls: "router-workflow-compact-sequence",
+            text: sequence,
+            attr: { title: sequence },
+        });
+        summary.createSpan({
+            cls: "router-workflow-compact-count",
+            text: String(steps.length),
+            attr: { "aria-label": `Шагов: ${steps.length}` },
+        });
+
+        const list = row.createEl("ol", { cls: "router-workflow-compact-steps" });
+        for (const rule of steps) {
+            const step = list.createEl("li");
+            const [action] = describeAction(rule.action);
+            const target = rule.target.trim();
+            step.createSpan({ text: action });
+            if (rule.template_path) this.fileLink(step, target, rule.template_path);
+            else if (target && target !== "-") step.createSpan({ text: target });
+
+            if ((rule.action === "template" || rule.action === "apply_template") && !rule.template_path) {
+                step.createSpan({ cls: "mod-warning", text: "Шаблон не найден" });
+            }
+            if (rule.template_tags?.length) {
+                step.createSpan({
+                    cls: "router-workflow-compact-meta",
+                    text: "Теги шаблона · " + rule.template_tags.map(tag => "#" + tag).join(", "),
+                });
+            }
+            if (rule.file) {
+                const meta = step.createSpan({ cls: "router-workflow-compact-meta" });
+                meta.createSpan({ text: `Приоритет ${rule.priority}` });
+                this.fileLink(meta, rule.file, rule.file);
+            }
+        }
     }
 
     drawRoute(section, group, trigger) {
@@ -517,7 +599,7 @@ class RoutingWorkflowView extends ItemView {
 
     drawStep(graph, rule) {
         const template = rule.action === "template" || rule.action === "apply_template";
-        const [title, icon] = Object.hasOwn(ACTIONS, rule.action) ? ACTIONS[rule.action] : [rule.action, "circle-alert"];
+        const [title, icon] = describeAction(rule.action);
         const node = graph.createDiv({ cls: ["router-workflow-node", template ? "is-template" : "is-action"] });
         const heading = node.createDiv({ cls: "router-workflow-node-heading" });
         addIcon(heading, icon);
