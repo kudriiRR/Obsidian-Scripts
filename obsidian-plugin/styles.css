@@ -249,30 +249,11 @@
     flex: 1;
 }
 
-.router-workflow-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: center;
-    gap: 12px;
-}
-
-.router-workflow-header button {
-    justify-self: end;
-    width: auto;
-    margin: 0;
-    white-space: nowrap;
-}
-
 .router-workflow-filters {
     display: flex;
     align-items: flex-start;
     flex-wrap: wrap;
     gap: 12px 16px;
-}
-
-.router-workflow-header h2 {
-    margin: 0;
-    font-size: var(--font-ui-large);
 }
 
 .router-workflow-filters label {
@@ -299,6 +280,7 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--radius-m);
     padding: 16px;
@@ -330,6 +312,7 @@
 
 .router-workflow-lane {
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     padding: 0 0 9px;
 }
 
@@ -412,4 +395,51 @@
     gap: 3px;
     padding-top: 6px;
     border-top: 1px solid var(--background-modifier-border);
+}
+
+.router-workflow-node {
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.router-workflow-node:hover,
+.router-workflow-node:focus-within {
+    border-color: var(--background-modifier-border-hover);
+    box-shadow: var(--shadow-s);
+}
+
+.view-action[aria-disabled="true"].router-workflow-refreshing,
+.view-action.router-workflow-canvas-action[aria-disabled="true"] {
+    opacity: .6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .router-workflow-lane:nth-child(-n + 9) .router-workflow-flow {
+        animation: router-workflow-enter 210ms ease-out both;
+    }
+
+    .router-workflow-refreshing svg {
+        animation: router-workflow-rotate 850ms linear infinite;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .router-workflow-node {
+        transition: none;
+    }
+}
+
+@keyframes router-workflow-enter {
+    from {
+        opacity: .45;
+        transform: translateY(4px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes router-workflow-rotate {
+    to { transform: rotate(360deg); }
 }

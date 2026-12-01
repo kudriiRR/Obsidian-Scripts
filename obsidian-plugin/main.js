@@ -199,6 +199,136 @@ function workflowSteps(group, trigger) {
     return steps;
 }
 
+function markdownText(value) {
+    return String(value).replace(/[\\`*_{}\[\]<>#!~|]/g, "\\$&");
+}
+
+function canvasLink(label, path) {
+    if (!path || isAbsolute(path)) return markdownText(label);
+    const target = path.split("/").map(part => encodeURIComponent(part).replace(/[()]/g, char =>
+        "%" + char.charCodeAt(0).toString(16))).join("/");
+    return `[${markdownText(label)}](${target})`;
+}
+
+function canvasStep(rule) {
+    const title = Object.hasOwn(ACTIONS, rule.action) ? ACTIONS[rule.action][0] : rule.action;
+    const template = rule.action === "template" || rule.action === "apply_template";
+    const target = rule.target.trim();
+    const lines = [`### ${markdownText(title)}`];
+    if (target && target !== "-") lines.push(canvasLink(target, rule.template_path));
+    if (template && !rule.template_path) lines.push("Шаблон не найден");
+    if (rule.template_tags?.length) {
+        lines.push("Теги шаблона · " + markdownText(rule.template_tags.map(tag => "#" + tag).join(", ")));
+    }
+    if (rule.file) {
+        lines.push(`Приоритет ${rule.priority} · ${canvasLink(rule.file, rule.file)}`);
+    }
+    const color = template ? "5" : rule.action === "move" ? "4"
+        : rule.action === "trash" || rule.action === "delete" ? "1" : undefined;
+    return { lines, color };
+}
+
+function buildWorkflowCanvas(sections) {
+    const nodes = [];
+    const edges = [];
+    let id = 0;
+    let y = 0;
+    for (const { group, triggers, label } of sections) {
+        const top = y;
+        const index = nodes.length;
+        let width = 300;
+        y += 28;
+        for (const trigger of triggers) {
+            const cards = [
+                { lines: ["### Условие запуска", markdownText(trigger.label)], color: "6" },
+                ...workflowSteps(group, trigger).map(canvasStep),
+            ];
+            const heights = cards.map(({ lines }) => 74 + lines.reduce((height, line) => {
+                const visibleText = line.replace(/\]\([^)]*\)/g, "]");
+                return height + 30 + Math.max(0, Math.ceil(visibleText.length / 28) - 1) * 19;
+            }, 0));
+            const rowHeight = Math.max(...heights);
+            let previous;
+            cards.forEach(({ lines, color }, column) => {
+                const height = heights[column];
+                const node = {
+                    id: `node-${++id}`, type: "text", x: 24 + column * 326,
+                    y: y + Math.floor((rowHeight - height) / 2),
+                    width: 270, height, text: lines.join("\n\n"),
+                };
+                if (color) node.color = color;
+                nodes.push(node);
+                if (previous) {
+                    edges.push({
+                        id: `edge-${++id}`, fromNode: previous.id, toNode: node.id,
+                        fromSide: "right", toSide: "left", toEnd: "arrow",
+                    });
+                }
+                previous = node;
+                width = Math.max(width, node.x + node.width + 24);
+            });
+            y += rowHeight + 32;
+        }
+
+        if (!triggers.length) {
+            nodes.push({
+                id: `node-${++id}`, type: "text", x: 24, y, width: 270, height: 110,
+                text: "В источнике нет правил по тегам или расширениям.",
+            });
+            y += 134;
+            width = 318;
+        }
+        nodes.splice(index, 0, {
+            id: `node-${++id}`, type: "group", label, x: 0, y: top, width, height: y - top,
+        });
+        y += 72;
+    }
+    return { nodes, edges };
+}
+
+function smoothWorkflowScroll(element, horizontal = false) {
+    const window = element.ownerDocument.defaultView;
+    const position = horizontal ? "scrollLeft" : "scrollTop";
+    let target = 0;
+    let frame = 0;
+    const stop = () => {
+        if (frame) window.cancelAnimationFrame(frame);
+        frame = 0;
+    };
+    const animate = () => {
+        const distance = target - element[position];
+        if (!element.isConnected || Math.abs(distance) < 1) {
+            if (element.isConnected) element[position] = target;
+            frame = 0;
+            return;
+        }
+        element[position] += Math.sign(distance) * Math.max(1, Math.abs(distance) * .23);
+        frame = window.requestAnimationFrame(animate);
+    };
+
+    for (const type of ["pointerdown", "keydown", "touchstart"]) element.addEventListener(type, stop);
+    element.addEventListener("wheel", event => {
+        if (event.ctrlKey || event.metaKey || event.defaultPrevented || event.shiftKey !== horizontal
+            || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+        const { deltaX, deltaY, deltaMode } = event;
+        if (!deltaY || deltaX || (deltaMode === 0 && Math.abs(deltaY) % 100 !== 0)) {
+            stop();
+            return;
+        }
+
+        const viewport = horizontal ? element.clientWidth : element.clientHeight;
+        const size = horizontal ? element.scrollWidth : element.scrollHeight;
+        const delta = deltaY * (deltaMode === 1 ? 34 : deltaMode === 2 ? viewport : 1);
+        const start = frame ? target : element[position];
+        const next = Math.max(0, Math.min(size - viewport, start + delta));
+        if (next === start) return;
+        event.preventDefault();
+        target = next;
+        if (!frame) frame = window.requestAnimationFrame(animate);
+    }, { passive: false });
+}
+
 class RoutingWorkflowView extends ItemView {
     constructor(leaf, plugin) {
         super(leaf);
@@ -211,30 +341,66 @@ class RoutingWorkflowView extends ItemView {
 
     async onOpen() {
         this.contentEl.addClass("router-workflow");
-        const header = this.contentEl.createDiv({ cls: "router-workflow-header" });
-        header.createEl("h2", { text: "Граф маршрутизации" });
-        this.refreshButton = header.createEl("button", { text: "Обновить правила" });
-        this.refreshButton.addEventListener("click", () => void this.refresh());
+        this.refreshButton = this.addAction("refresh-cw", "Обновить правила", () => void this.refresh());
+        this.canvasButton = this.addAction("layout-dashboard", "Открыть в Canvas", () => void this.openCanvas());
+        this.canvasButton.addClass("router-workflow-canvas-action");
         this.body = this.contentEl.createDiv({ cls: "router-workflow-body" });
         await this.refresh();
     }
 
     async refresh() {
-        if (this.refreshButton.disabled) return;
-        this.refreshButton.disabled = true;
+        if (this.refreshing) return;
+        this.refreshing = true;
+        this.refreshButton.addClass("router-workflow-refreshing");
+        this.refreshButton.setAttribute("aria-disabled", "true");
+        this.canvasButton.setAttribute("aria-disabled", "true");
         this.body.setAttribute("aria-busy", "true");
         try {
             this.render(await this.plugin.readReport());
         } catch (error) {
+            this.groups = [];
             this.body.empty();
             this.body.createEl("p", { cls: "router-workflow-message mod-warning", text: error.message });
         } finally {
+            this.refreshing = false;
+            this.refreshButton.removeClass("router-workflow-refreshing");
+            this.refreshButton.removeAttribute("aria-disabled");
             this.body.removeAttribute("aria-busy");
-            this.refreshButton.disabled = false;
+            this.updateCanvasButton();
         }
     }
 
+    async openCanvas() {
+        if (this.refreshing || this.creatingCanvas || !this.groups?.length) return;
+        const sections = this.workflowSections();
+        if (!sections.length) return;
+        this.creatingCanvas = true;
+        this.updateCanvasButton();
+        try {
+            const { vault, workspace } = this.app;
+            const name = "Граф маршрутизации";
+            let path = name + ".canvas";
+            for (let suffix = 2; vault.getAbstractFileByPath(path); suffix++) {
+                path = `${name} ${suffix}.canvas`;
+            }
+            const file = await vault.create(path, JSON.stringify(buildWorkflowCanvas(sections), null, 2));
+            await workspace.getLeaf("tab").openFile(file);
+        } catch (error) {
+            new Notice("Не удалось открыть Canvas. " + error.message, 8000);
+        } finally {
+            this.creatingCanvas = false;
+            this.updateCanvasButton();
+        }
+    }
+
+    updateCanvasButton() {
+        this.canvasButton.setAttribute("aria-disabled", String(
+            this.refreshing || this.creatingCanvas || !this.groups?.length,
+        ));
+    }
+
     render(report) {
+        const scrollTop = this.diagram?.scrollTop ?? 0;
         this.body.empty();
         for (const warning of report.warnings) {
             this.body.createEl("p", { cls: "mod-warning", text: warning });
@@ -262,12 +428,14 @@ class RoutingWorkflowView extends ItemView {
         this.triggerSelect = trigger.createEl("select");
         this.status = this.body.createEl("p", { cls: "router-workflow-status", attr: { role: "status" } });
         this.diagram = this.body.createDiv({ cls: "router-workflow-diagram" });
+        smoothWorkflowScroll(this.diagram);
         sourceSelect.addEventListener("change", () => {
             this.groupKey = sourceSelect.value === "" ? "" : this.groups[Number(sourceSelect.value)].key;
             this.drawTriggerPicker();
         });
         this.triggerSelect.addEventListener("change", () => this.drawWorkflow());
         this.drawTriggerPicker();
+        this.diagram.scrollTop = scrollTop;
     }
 
     sourceName(group) {
@@ -294,22 +462,29 @@ class RoutingWorkflowView extends ItemView {
         this.drawWorkflow();
     }
 
+    workflowSections() {
+        return this.visibleGroups().map(group => ({
+            group,
+            label: this.sourceName(group),
+            triggers: this.triggerKey ? group.triggers.filter(trigger => trigger.key === this.triggerKey) : group.triggers,
+        })).filter(section => !this.triggerKey || section.triggers.length);
+    }
+
     drawWorkflow() {
         this.triggerKey = this.triggerSelect.value;
         this.diagram.empty();
+        this.diagram.scrollTop = 0;
         let count = 0;
         let sources = 0;
         let files = 0;
-        for (const group of this.visibleGroups()) {
-            const triggers = this.triggerKey ? group.triggers.filter(trigger => trigger.key === this.triggerKey) : group.triggers;
-            if (this.triggerKey && !triggers.length) continue;
+        for (const { group, triggers, label } of this.workflowSections()) {
             sources++;
             files += group.files.length;
             count += triggers.length;
 
             const section = this.diagram.createEl("section", { cls: "router-workflow-source" });
             const heading = section.createDiv({ cls: "router-workflow-source-heading" });
-            heading.createEl("h3", { text: this.sourceName(group) });
+            heading.createEl("h3", { text: label });
             heading.createSpan({ text: SOURCE_STATUS[group.state] });
             if (!triggers.length) {
                 section.createEl("p", { text: "Нет правил по тегам или расширениям." });
@@ -325,6 +500,7 @@ class RoutingWorkflowView extends ItemView {
             cls: "router-workflow-lane",
             attr: { tabindex: "0", "aria-label": `Цепочка действий для ${trigger.label}` },
         });
+        smoothWorkflowScroll(lane, true);
         const graph = lane.createDiv({ cls: "router-workflow-flow" });
         const start = graph.createDiv({ cls: "router-workflow-node is-trigger" });
         const heading = start.createDiv({ cls: "router-workflow-node-heading" });
