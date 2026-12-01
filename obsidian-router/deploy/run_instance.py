@@ -42,6 +42,7 @@ def main() -> int:
             handlers=[handler],
         )
 
+    sys.path.insert(0, str(MAIN_SCRIPT.parent))
     runpy.run_path(str(MAIN_SCRIPT), run_name="__main__")
     return 0
 

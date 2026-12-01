@@ -116,20 +116,45 @@ def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict], dict[s
        ИЛИ прямая комбинация тегов через '+' (например: #SysAdm + #Теория)
     3) Таблицу расширений (заголовок 'Расширение' / 'Extension' / 'Ext')
     """
-    if not filepath.exists():
-        logger.warning(f"Заметка с правилами не найдена: {filepath}")
-        return [], [], {}
+    return parse_routing_sources(filepath)[0]
+
+
+def parse_routing_sources(
+    path: Path,
+) -> tuple[tuple[list[dict], list[dict], dict[str, list[str]]], dict]:
+    """Read each source once, then resolve named chains across all sources."""
+    files = sorted(
+        (file for file in path.iterdir() if file.is_file() and file.suffix.lower() == ".md"),
+        key=lambda file: (file.name.casefold(), file.name),
+    ) if path.is_dir() else [path]
+    contents = []
+    for file in files:
+        try:
+            contents.append(file.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            continue
+
+    chains: dict[str, list[str]] = {}
+    for content in contents:
+        chains.update(parse_chain_definitions(content))
 
     tag_routes: list[dict] = []
     ext_routes: list[dict] = []
+    settings = parse_settings("")
+    for content in contents:
+        tags, extensions = parse_tables(content, chains)
+        tag_routes.extend(tags)
+        ext_routes.extend(extensions)
+        settings.update(parse_settings(content, defaults=False))
 
-    try:
-        content = filepath.read_text(encoding="utf-8")
-    except Exception as e:
-        logger.error(f"Не удалось прочитать таблицу правил: {e}")
-        return [], [], {}
+    tag_routes.sort(key=lambda route: (route["priority"], len(route.get("tags", []))), reverse=True)
+    ext_routes.sort(key=lambda route: route["priority"], reverse=True)
+    return (tag_routes, ext_routes, chains), settings
 
-    chain_defs = parse_chain_definitions(content)
+
+def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[dict], list[dict]]:
+    tag_routes: list[dict] = []
+    ext_routes: list[dict] = []
     current_mode = "tag"
 
     for line in content.splitlines():
@@ -241,27 +266,23 @@ def parse_routing_tables(filepath: Path) -> tuple[list[dict], list[dict], dict[s
                     "strip_tag": strip_trigger
                 })
 
-    # Сортируем по убыванию приоритета; при равном приоритете более специфичные цепочки (больше тегов) идут первыми
-    tag_routes.sort(key=lambda r: (r["priority"], len(r.get("tags", []))), reverse=True)
-    ext_routes.sort(key=lambda r: r["priority"], reverse=True)
-    return tag_routes, ext_routes, chain_defs
+    return tag_routes, ext_routes
 
 
 def parse_global_settings(filepath: Path) -> dict:
-    """Читает настройки вне таблиц из _Routing.md (автоархивация дат + папка шаблонов)."""
+    try:
+        return parse_settings(filepath.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError):
+        return parse_settings("")
+
+
+def parse_settings(content: str, *, defaults: bool = True) -> dict:
     settings = {
         "enabled": False,
         "source": "*",
         "folder": "Архив/{file_year}/{file_month}",
-        "templates_folder": "Templates"
-    }
-    if not filepath.exists():
-        return settings
-
-    try:
-        content = filepath.read_text(encoding="utf-8")
-    except Exception:
-        return settings
+        "templates_folder": "Templates",
+    } if defaults else {}
 
     cb_match = CHECKBOX_ENABLED_RE.search(content)
     if cb_match:

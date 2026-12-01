@@ -96,7 +96,7 @@ class DateNoteArchiver(threading.Thread):
         for md_file in candidates:
             resolved = md_file.resolve()
 
-            if not resolved.exists() or resolved == self.handler.routing_note:
+            if not resolved.exists():
                 continue
             if self.handler.is_ignored(resolved):
                 continue

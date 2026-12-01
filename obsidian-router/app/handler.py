@@ -9,8 +9,8 @@ from actions import ACTIONS
 from frontmatter import WRITE_TEMP_PREFIX
 from parsers import (
     extract_all_tags,
-    parse_routing_tables,
-    parse_global_settings,
+    parse_routing_sources,
+    parse_settings,
 )
 from templates import strip_tags_from_note
 
@@ -23,7 +23,10 @@ class TagRouterHandler(FileSystemEventHandler):
             cfg = yaml.safe_load(f) or {}
 
         self.vault_root = Path(cfg.get("vault_path", "/vault")).resolve()
-        self.routing_note = (self.vault_root / cfg.get("routing_note", "_Routing.md")).resolve()
+        routing_note = cfg.get("routing_note", "_Routing.md")
+        self.routing_note = (self.vault_root / routing_note).resolve()
+        folder = cfg.get("routing_folder", "_Routing" if routing_note == "_Routing.md" else None)
+        self.routing_folder = (self.vault_root / folder).resolve() if folder else None
         self.debounce = float(cfg.get("debounce_seconds", 3.0))
         self.archive_interval = float(cfg.get("date_archive_interval_seconds", 60.0))
         self.ignore_globs: list[str] = cfg.get("ignore_globs", [])
@@ -42,7 +45,8 @@ class TagRouterHandler(FileSystemEventHandler):
         self.tag_routes: list[dict] = []
         self.ext_routes: list[dict] = []
         self.chain_defs: dict[str, list[str]] = {}
-        self.global_settings: dict = {}
+        self.global_settings = parse_settings("")
+        self.reload_lock = threading.Lock()
         self.timers: dict[str, threading.Timer] = {}
         self.ignored_paths: set[str] = set()
         self.lock = threading.Lock()
@@ -55,8 +59,18 @@ class TagRouterHandler(FileSystemEventHandler):
         return self.global_settings
 
     def reload_routes(self):
-        new_tag_routes, new_ext_routes, new_chains = parse_routing_tables(self.routing_note)
-        new_settings = parse_global_settings(self.routing_note)
+        with self.reload_lock:
+            self._reload_routes()
+
+    def _reload_routes(self):
+        source = self.routing_note
+        if self.routing_folder is not None and self.routing_folder.is_dir():
+            source = self.routing_folder
+        try:
+            (new_tag_routes, new_ext_routes, new_chains), new_settings = parse_routing_sources(source)
+        except (OSError, UnicodeError):
+            logger.exception("Не удалось прочитать правила из %s", source)
+            return
         with self.lock:
             self.tag_routes = new_tag_routes
             self.ext_routes = new_ext_routes
@@ -95,9 +109,17 @@ class TagRouterHandler(FileSystemEventHandler):
         tpl_dir = (self.vault_root / tpl_rel.strip("/")).resolve()
         return filepath.parent == tpl_dir or tpl_dir in filepath.parents
 
+    def is_routing_path(self, path: Path) -> bool:
+        return path == self.routing_note or (
+            self.routing_folder is not None
+            and (path == self.routing_folder or self.routing_folder in path.parents)
+        )
+
     def is_ignored(self, filepath: Path) -> bool:
         resolved = filepath.resolve()
         if resolved.name.startswith(WRITE_TEMP_PREFIX) and resolved.suffix == ".tmp":
+            return True
+        if self.is_routing_path(resolved):
             return True
         path_str = resolved.as_posix()
         for pattern in self.ignore_globs:
@@ -107,7 +129,7 @@ class TagRouterHandler(FileSystemEventHandler):
             return True
         if self.is_in_nested_vault(resolved):
             return True
-        if resolved != self.routing_note and self.is_in_templates_folder(resolved):
+        if self.is_in_templates_folder(resolved):
             return True
         with self.lock:
             return path_str in self.ignored_paths
@@ -124,7 +146,13 @@ class TagRouterHandler(FileSystemEventHandler):
 
     def schedule(self, filepath: Path):
         resolved = filepath.resolve()
-        if resolved != self.routing_note and self.is_ignored(resolved):
+        if self.is_routing_path(resolved):
+            if resolved not in (self.routing_folder, self.routing_note):
+                if resolved.parent != self.routing_folder or resolved.suffix.lower() != ".md":
+                    return
+            # One debounce timer handles all routing sources, including renames and deletions.
+            resolved = self.routing_folder or self.routing_note
+        elif self.is_ignored(resolved):
             return
 
         path_str = str(resolved)
@@ -132,30 +160,41 @@ class TagRouterHandler(FileSystemEventHandler):
             if path_str in self.timers:
                 self.timers[path_str].cancel()
             timer = threading.Timer(self.debounce, self.process_file, args=(resolved,))
+            timer.daemon = True
             self.timers[path_str] = timer
             timer.start()
 
     def on_created(self, event):
-        if not event.is_directory:
-            self.schedule(Path(event.src_path))
+        path = Path(event.src_path)
+        if not event.is_directory or path == self.routing_folder:
+            self.schedule(path)
 
-    def on_modified(self, event):
-        if not event.is_directory:
-            self.schedule(Path(event.src_path))
+    on_modified = on_created
+
+    def on_deleted(self, event):
+        path = Path(event.src_path)
+        if self.is_routing_path(path.resolve()):
+            self.schedule(path)
 
     def on_moved(self, event):
-        if not event.is_directory:
-            self.schedule(Path(event.dest_path))
+        source = Path(event.src_path).resolve()
+        target = Path(event.dest_path).resolve()
+        if self.is_routing_path(source):
+            self.schedule(source)
+            if not self.is_routing_path(target):
+                return
+        if not event.is_directory or self.is_routing_path(target):
+            self.schedule(target)
 
     def process_file(self, resolved: Path):
         with self.lock:
             self.timers.pop(str(resolved), None)
 
-        if not resolved.exists():
+        if self.is_routing_path(resolved):
+            self.reload_routes()
             return
 
-        if resolved == self.routing_note:
-            self.reload_routes()
+        if not resolved.is_file():
             return
 
         if self.is_ignored(resolved):
