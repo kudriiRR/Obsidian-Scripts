@@ -16,16 +16,20 @@ from parsers import (
 )
 from templates import strip_tags_from_note
 
+from routing_journal import JOURNAL_DIR, REVERSIBLE, RoutingJournal, fingerprint
+
 logger = logging.getLogger("TagRouter")
 
 
 class TagRouterHandler(FileSystemEventHandler):
-    def __init__(self, config_path: Path, files: RoutingFiles | None = None):
+    def __init__(self, config_path: Path, files: RoutingFiles | None = None, *, journal: bool = False):
         with open(config_path, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
 
         self.vault_root = Path(cfg.get("vault_path", "/vault")).resolve()
         self.files = files or RoutingFiles()
+        self.journal = RoutingJournal(self.vault_root) if journal else None
+        self.explain = False
         self.routing_note, self.routing_folder = resolve_routing_source(self.vault_root, cfg)
         self.debounce = float(cfg.get("debounce_seconds", 3.0))
         self.archive_interval = float(cfg.get("date_archive_interval_seconds", 60.0))
@@ -119,24 +123,50 @@ class TagRouterHandler(FileSystemEventHandler):
             and (path == self.routing_folder or self.routing_folder in path.parents)
         )
 
-    def is_ignored(self, filepath: Path) -> bool:
+    def exclusion_reason(self, filepath: Path) -> str | None:
         resolved = filepath.resolve()
         if resolved.name.startswith(WRITE_TEMP_PREFIX) and resolved.suffix == ".tmp":
-            return True
+            return "Временный файл записи"
+        if resolved == self.vault_root / JOURNAL_DIR or self.vault_root / JOURNAL_DIR in resolved.parents:
+            return "Служебный каталог роутера"
         if self.is_routing_path(resolved):
-            return True
+            return "Файл конфигурации маршрутизации"
         path_str = resolved.as_posix()
         for pattern in self.ignore_globs:
             if fnmatch(path_str, str(pattern).replace("\\", "/")):
-                return True
-        if any(excluded == resolved or excluded in resolved.parents for excluded in self.exclude_paths):
-            return True
+                return f"Подходит под исключение ignore_globs: {pattern}"
+        for excluded in self.exclude_paths:
+            if excluded == resolved or excluded in resolved.parents:
+                return f"Папка исключена в профиле: {excluded.relative_to(self.vault_root)}"
         if self.is_in_nested_vault(resolved):
-            return True
+            return "Файл находится во вложенном хранилище"
         if self.is_in_templates_folder(resolved):
-            return True
+            return "Файл находится в папке шаблонов"
         with self.lock:
-            return path_str in self.ignored_paths
+            if path_str in self.ignored_paths:
+                return "Изменение только что выполнено роутером"
+        return None
+
+    def is_ignored(self, filepath: Path) -> bool:
+        return self.exclusion_reason(filepath) is not None
+
+    @staticmethod
+    def update_journal_stamp(entries: list, path: Path, before, after) -> None:
+        for index, (action, source, destination, rule, stamp) in enumerate(entries):
+            if destination == path and stamp and stamp == before:
+                entries[index] = (action, source, destination, rule, after)
+
+    def apply_rule(self, action_func, path: Path, route: dict, entries: list) -> Path | None:
+        before = fingerprint(path) if self.journal else None
+        result = action_func(path, self.vault_root, route["target"], self)
+        if self.journal:
+            after = fingerprint(result) if result else None
+            if result == path and before != after:
+                self.update_journal_stamp(entries, path, before, after)
+            if path != result or before != after:
+                stamp = after if route["action"] in REVERSIBLE else None
+                entries.append((route["action"], path, result, route, stamp))
+        return result
 
     def mark_temp_ignored(self, path: Path, duration: float = 4.0):
         path_str = path.resolve().as_posix()
@@ -195,20 +225,31 @@ class TagRouterHandler(FileSystemEventHandler):
             self.timers.pop(str(resolved), None)
 
         if self.is_routing_path(resolved):
-            self.reload_routes()
+            if self.explain:
+                logger.debug("Файл пропущен: файл конфигурации маршрутизации")
+            else:
+                self.reload_routes()
             return resolved
 
         if not self.files.is_file(resolved):
             logger.debug("Файл отсутствует: %s", resolved)
             return resolved
 
-        if self.is_ignored(resolved):
-            logger.debug("Файл пропущен согласно исключениям профиля")
+        if reason := self.exclusion_reason(resolved):
+            logger.debug("Файл пропущен: %s", reason)
+            return resolved
+        if self.journal and self.journal.restored(resolved):
             return resolved
 
-        if resolved.suffix.lower() == ".md":
-            return self._process_markdown(resolved)
-        return self._process_extension(resolved)
+        entries = []
+        try:
+            if resolved.suffix.lower() == ".md":
+                return self._process_markdown(resolved, entries)
+            return self._process_extension(resolved, entries)
+        finally:
+            if self.journal:
+                for entry in entries:
+                    self.journal.record(*entry)
 
     @staticmethod
     def _route_matches(route: dict, note_tags: set[str]) -> bool:
@@ -217,11 +258,12 @@ class TagRouterHandler(FileSystemEventHandler):
             return False
         return all(t in note_tags for t in required_tags)
 
-    def _process_markdown(self, resolved: Path) -> Path | None:
+    def _process_markdown(self, resolved: Path, entries: list) -> Path | None:
         note_tags = extract_all_tags(resolved, self.files)
         if not note_tags:
             logger.debug("Теги для маршрутизации не найдены")
-            return resolved
+            if not self.explain:
+                return resolved
         logger.debug("Теги заметки: %s", ", ".join(sorted(note_tags)))
 
         with self.lock:
@@ -235,6 +277,10 @@ class TagRouterHandler(FileSystemEventHandler):
         # (цепочки и одиночные теги отсортированы по priority, а при равном priority — по длине цепочки)
         for route in current_routes:
             if not self._route_matches(route, note_tags):
+                if self.explain and route["tags"]:
+                    required = " + ".join(f"#{tag}" for tag in route["tags"])
+                    missing = ", ".join(f"#{tag}" for tag in route["tags"] if tag not in note_tags)
+                    logger.debug("Правило %s (%d) пропущено: отсутствуют %s", required, route["priority"], missing)
                 continue
 
             action_name = route["action"]
@@ -242,6 +288,9 @@ class TagRouterHandler(FileSystemEventHandler):
 
             if action_name == "move":
                 if move_executed:
+                    if self.explain:
+                        logger.debug("Перемещение в %s (%d) пропущено: выбрано более раннее правило move",
+                                     route["target"], route["priority"])
                     continue
                 move_executed = True
 
@@ -260,7 +309,7 @@ class TagRouterHandler(FileSystemEventHandler):
                 logger.warning(f"Неизвестное действие '{action_name}' для правила '{label}'")
                 continue
 
-            current_path = action_func(current_path, self.vault_root, route["target"], self)
+            current_path = self.apply_rule(action_func, current_path, route, entries)
             if current_path is None:
                 return  # Файл удален или перемещен в корзину
 
@@ -278,11 +327,17 @@ class TagRouterHandler(FileSystemEventHandler):
         # 2. В самом конце цепочки стираем все сработавшие одноразовые теги
         if current_path and self.files.exists(current_path) and tags_to_strip:
             self.mark_temp_ignored(current_path)
+            before = fingerprint(current_path) if self.journal else None
             strip_tags_from_note(current_path, set(tags_to_strip), self.files)
+            if self.journal:
+                after = fingerprint(current_path)
+                if after != before:
+                    self.update_journal_stamp(entries, current_path, before, after)
+                    entries.append(("strip_tag", current_path, current_path, None, None))
 
         return current_path
 
-    def _process_extension(self, resolved: Path) -> Path | None:
+    def _process_extension(self, resolved: Path, entries: list) -> Path | None:
         ext = resolved.suffix.lower()
         if not ext:
             return resolved
@@ -300,6 +355,9 @@ class TagRouterHandler(FileSystemEventHandler):
             action_name = route["action"]
             if action_name == "move":
                 if move_executed:
+                    if self.explain:
+                        logger.debug("Перемещение в %s (%d) пропущено: выбрано более раннее правило move",
+                                     route["target"], route["priority"])
                     continue
                 move_executed = True
 
@@ -309,7 +367,7 @@ class TagRouterHandler(FileSystemEventHandler):
                 logger.warning(f"Неизвестное действие '{action_name}' для расширения {ext}")
                 continue
 
-            current_path = action_func(current_path, self.vault_root, route["target"], self)
+            current_path = self.apply_rule(action_func, current_path, route, entries)
             if current_path is None:
                 break
         return current_path

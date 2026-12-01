@@ -151,7 +151,8 @@ def parse_routing_sources(
     ext_routes: list[dict] = []
     settings = parse_settings("")
     for file, content in contents:
-        tags, extensions = parse_tables(content, chains)
+        diagnostics = [] if by_file is not None else None
+        tags, extensions = parse_tables(content, chains, diagnostics=diagnostics)
         tag_routes.extend(tags)
         ext_routes.extend(extensions)
         local_settings = parse_settings(content, defaults=False)
@@ -161,6 +162,7 @@ def parse_routing_sources(
                 "rules": tags + extensions,
                 "chains": parse_chain_definitions(content),
                 "settings": local_settings,
+                "diagnostics": diagnostics,
             }
 
     tag_routes.sort(key=lambda route: (route["priority"], len(route.get("tags", []))), reverse=True)
@@ -168,12 +170,15 @@ def parse_routing_sources(
     return (tag_routes, ext_routes, chains), settings
 
 
-def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[dict], list[dict]]:
+def parse_tables(
+    content: str, chain_defs: dict[str, list[str]], *, diagnostics: list[dict] | None = None,
+) -> tuple[list[dict], list[dict]]:
     tag_routes: list[dict] = []
     ext_routes: list[dict] = []
     current_mode = "tag"
 
-    for line in content.splitlines():
+    for lineno, line in enumerate(content.splitlines(), start=1):
+        location = {"line": lineno, "text": line} if diagnostics is not None else {}
         stripped = line.strip()
         if not stripped.startswith("|") or not stripped.endswith("|"):
             continue
@@ -194,10 +199,15 @@ def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[d
                 current_mode = "chain"
             elif header_key in ("тег", "теги", "tag", "tags"):
                 current_mode = "tag"
+            elif diagnostics is not None and col0 and not re.fullmatch(r"[:\- ]+", col0):
+                diagnostics.append({"line": lineno, "message": "Приоритет должен быть целым числом"})
             continue
 
         if not col0:
             continue
+
+        if diagnostics is not None:
+            location["table"] = current_mode
 
         prio = int(col1)
         strip_trigger = False
@@ -230,6 +240,7 @@ def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[d
                     "ext": ext_val,
                     "priority": prio,
                     "action": action_type,
+                    **location,
                     "target": target
                 })
         elif current_mode == "chain":
@@ -243,7 +254,10 @@ def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[d
                 req_tags = chain_defs[cname]
                 display_name = col0.strip()
             else:
-                logger.warning(f"Цепочка '{col0}' не найдена среди определений @chain и не содержит '+'")
+                message = f"Цепочка '{col0}' не найдена среди определений @chain"
+                logger.warning(message)
+                if diagnostics is not None:
+                    diagnostics.append({"line": lineno, "message": message})
                 continue
 
             if req_tags:
@@ -253,6 +267,7 @@ def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[d
                     "tags": req_tags,
                     "priority": prio,
                     "action": action_type,
+                    **location,
                     "target": target,
                     "strip_tag": strip_trigger
                 })
@@ -267,6 +282,7 @@ def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[d
                         "tags": req_tags,
                         "priority": prio,
                         "action": action_type,
+                        **location,
                         "target": target,
                         "strip_tag": strip_trigger
                     })
@@ -278,6 +294,7 @@ def parse_tables(content: str, chain_defs: dict[str, list[str]]) -> tuple[list[d
                     "tags": [norm_t],
                     "priority": prio,
                     "action": action_type,
+                    **location,
                     "target": target,
                     "strip_tag": strip_trigger
                 })

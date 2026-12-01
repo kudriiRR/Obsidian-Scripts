@@ -101,7 +101,7 @@ def build_routing_graph(config: Path, vault: Path | None = None) -> dict:
             files.setdefault(path, {
                 "path": path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix(),
                 "scope": base.relative_to(root).as_posix(),
-                "source": source.as_posix(),
+                "source": source.relative_to(root).as_posix() if source.is_relative_to(root) else source.as_posix(),
                 "state": state,
                 "effective_settings": effective if state == "active" else {},
                 **data,

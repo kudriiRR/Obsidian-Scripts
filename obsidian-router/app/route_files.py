@@ -53,6 +53,11 @@ class PreviewFiles(RoutingFiles):
         self.contents: dict[Path, str] = {}
         self.modified: dict[Path, float] = {}
 
+    def seed(self, path: Path, text: str) -> None:
+        self.paths[path] = path
+        self.contents[path] = text
+        self.modified[path] = time.time()
+
     def source(self, path: Path) -> Path:
         source = self.paths.get(path, path)
         if source is None:
@@ -72,7 +77,7 @@ class PreviewFiles(RoutingFiles):
         return super().read(path)
 
     def is_file(self, path: Path) -> bool:
-        return path not in self.directories and self.exists(path) and self.source(path).is_file()
+        return self.exists(path) and (path in self.contents or self.source(path).is_file()) and path not in self.directories
 
     def is_dir(self, path: Path) -> bool:
         return path in self.directories or (path not in self.paths and super().is_dir(path))

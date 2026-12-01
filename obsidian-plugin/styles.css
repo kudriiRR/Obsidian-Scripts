@@ -542,3 +542,62 @@
 .router-workflow-compact-meta > a {
     margin-inline-start: 8px;
 }
+
+.router-workflow-filters input {
+    min-width: 175px;
+    max-width: 100%;
+}
+
+.router-tools-modal {
+    width: min(760px, 94vw);
+    max-height: 84vh;
+}
+
+.router-tools-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px 14px;
+    margin-bottom: 12px;
+}
+
+.router-tools-field {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.router-tools-field input,
+.router-tools-field select {
+    max-width: 100%;
+}
+
+.router-tools-preview {
+    padding: 10px;
+    border-radius: var(--radius-m);
+    background-color: var(--background-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.router-tools-buttons {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0;
+}
+
+.router-tools-results {
+    padding-inline-start: 22px;
+    overflow-wrap: anywhere;
+}
+
+.router-tools-results li + li {
+    margin-top: 12px;
+}
+
+.router-tools-results li p {
+    margin: 3px 0;
+}

@@ -98,7 +98,7 @@ class DateNoteArchiver(threading.Thread):
 
             if not resolved.exists():
                 continue
-            if self.handler.is_ignored(resolved):
+            if self.handler.is_ignored(resolved) or (self.handler.journal and self.handler.journal.restored(resolved)):
                 continue
             if not self._matches_source(resolved, source):
                 continue
@@ -148,6 +148,8 @@ class DateNoteArchiver(threading.Thread):
             rel_old = resolved.relative_to(vault_root)
             self.handler.mark_temp_ignored(new_path)
             shutil.move(str(resolved), str(new_path))
+            if self.handler.journal:
+                self.handler.journal.record("archive", resolved, new_path)
             logger.info(
                 f"[ARCHIVE {note_date.strftime('%d.%m.%Y')} -> +tags] "
                 f"{rel_old} -> {new_path.relative_to(vault_root)}"
