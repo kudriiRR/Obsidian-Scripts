@@ -50,7 +50,7 @@ def build_preview(config: Path, target: Path, vault: Path | None = None) -> dict
                 if not entry.is_file():
                     continue
                 path = entry.resolve()
-                if root in path.parents and path != handler.routing_note and not handler.is_ignored(path):
+                if root in path.parents and not handler.is_ignored(path):
                     paths.add(path)
         elif requested.is_file():
             paths = {requested}

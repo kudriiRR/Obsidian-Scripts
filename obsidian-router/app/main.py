@@ -5,6 +5,7 @@ import time
 import logging
 from pathlib import Path
 from watchdog.observers import Observer
+from watchdog.observers.polling import PollingObserver
 
 from handler import TagRouterHandler
 from archiver import DateNoteArchiver
@@ -46,7 +47,10 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Папка хранилища не найдена: %s", handler.vault_root)
         return 2
 
-    observer = Observer()
+    if os.getenv("OBSIDIAN_ROUTER_POLLING") == "1" or sys.platform == "android" or os.getenv("TERMUX_VERSION"):
+        observer = PollingObserver()
+    else:
+        observer = Observer()
     observer.schedule(handler, str(handler.vault_root), recursive=True)
     observer.start()
 
