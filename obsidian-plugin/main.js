@@ -1,6 +1,6 @@
 const { execFile } = require("node:child_process");
 const { isAbsolute, resolve } = require("node:path");
-const { FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder } = require("obsidian");
+const { FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, setIcon } = require("obsidian");
 
 const DEFAULT_SETTINGS = {
     python: process.platform === "win32" ? "python" : "python3",
@@ -8,44 +8,115 @@ const DEFAULT_SETTINGS = {
     profile: "",
 };
 
-const STATUS_LABELS = {
-    changed: "Есть изменения",
-    unchanged: "Без изменений",
-    removed: "Будет удалён или перемещён в корзину",
-    error: "Ошибка расчёта",
+const STATUSES = {
+    changed: { label: "Изменения", icon: "arrow-right" },
+    unchanged: { label: "Без изменений", icon: "check" },
+    removed: { label: "Удаление или корзина", icon: "trash-2" },
+    error: { label: "Ошибка", icon: "circle-alert" },
 };
 
+function addIcon(parent, name) {
+    const icon = parent.createSpan({ cls: "router-preview-icon", attr: { "aria-hidden": "true" } });
+    setIcon(icon, name);
+}
+
 class PreviewModal extends Modal {
-    constructor(app, path, report) {
+    constructor(app, path, report, isFolder) {
         super(app);
         this.path = path;
         this.report = report;
+        this.isFolder = isFolder;
     }
 
     onOpen() {
+        this.modalEl.addClass("router-preview-modal");
         this.setTitle("Предпросмотр маршрутизации");
-        const { contentEl, path, report } = this;
-        contentEl.createEl("p", { text: path });
-        for (const warning of report.warnings) {
-            contentEl.createEl("p", { text: warning.text, cls: "mod-warning" });
+        const { contentEl, path, report, isFolder } = this;
+
+        if (isFolder) {
+            const header = contentEl.createDiv({ cls: "router-preview-context" });
+            addIcon(header, "folder-open");
+            header.createSpan({ text: path === "/" ? "Корень хранилища" : path });
+            if (report.files.length) this.renderSummary();
+        } else {
+            this.modalEl.addClass("router-preview-single");
         }
-        if (report.files.length === 0) {
-            contentEl.createEl("p", { text: "В папке нет файлов для обработки." });
-            return;
+        if (report.warnings.length) {
+            const warnings = contentEl.createDiv({ cls: "router-preview-warnings" });
+            const heading = warnings.createEl("strong");
+            addIcon(heading, "triangle-alert");
+            heading.createSpan({ text: "Предупреждения" });
+            const list = warnings.createEl("ul");
+            for (const warning of report.warnings) list.createEl("li", { text: warning.text });
         }
 
-        for (const result of report.files) {
-            const details = contentEl.createEl("details");
-            details.open = report.files.length === 1;
-            details.createEl("summary", { text: result.path + " · " + STATUS_LABELS[result.status] });
-            if (result.final_path && result.final_path !== result.path) {
-                details.createEl("p", { text: "Итоговый путь: " + result.final_path });
+        if (report.files.length === 0) {
+            const empty = contentEl.createDiv({ cls: "router-preview-empty" });
+            addIcon(empty, "folder-open");
+            empty.createSpan({ text: "В папке нет файлов для обработки." });
+        } else {
+            const list = contentEl.createDiv({ cls: "router-preview-results" });
+            for (const result of report.files) this.renderResult(list, result);
+        }
+
+        const footer = contentEl.createDiv({ cls: "router-preview-footer" });
+        footer.createEl("button", { text: "Закрыть" }).addEventListener("click", () => this.close());
+    }
+
+    renderSummary() {
+        const counts = { changed: 0, unchanged: 0, removed: 0, error: 0 };
+        for (const result of this.report.files) {
+            const status = Object.hasOwn(counts, result.status) ? result.status : "error";
+            counts[status]++;
+        }
+
+        const summary = this.contentEl.createDiv({ cls: "router-preview-metrics" });
+        const metrics = [["Файлов", this.report.files.length]];
+        for (const [status, count] of Object.entries(counts)) {
+            if (count) metrics.push([STATUSES[status].label, count]);
+        }
+        for (const [label, count] of metrics) {
+            const metric = summary.createDiv({ cls: "router-preview-metric" });
+            metric.createEl("strong", { text: String(count) });
+            metric.createSpan({ text: label });
+        }
+    }
+
+    renderResult(list, result) {
+        const status = STATUSES[result.status] ?? STATUSES.error;
+        const details = list.createEl("details", { cls: "router-preview-result" });
+        details.open = this.report.files.length === 1;
+        const summary = details.createEl("summary");
+        const name = summary.createSpan({ cls: "router-preview-result-name" });
+        addIcon(name, "chevron-right");
+        name.createSpan({ text: result.path });
+        const badge = summary.createSpan({
+            cls: ["router-preview-badge", `is-${result.status}`],
+        });
+        addIcon(badge, status.icon);
+        badge.createSpan({ text: status.label });
+
+        const body = details.createDiv({ cls: "router-preview-result-body" });
+        if (result.final_path && result.final_path !== result.path) {
+            const paths = body.createDiv({ cls: "router-preview-paths" });
+            for (const [label, path] of [["Исходный путь", result.path], ["Итоговый путь", result.final_path]]) {
+                const item = paths.createDiv();
+                item.createSpan({ text: label });
+                item.createEl("code", { text: path });
             }
-            const steps = details.createEl("ul");
-            for (const message of result.messages) {
-                const warning = message.level === "WARNING" || message.level === "ERROR";
-                steps.createEl("li", { text: message.text, cls: warning ? "mod-warning" : undefined });
-            }
+        }
+
+        if (result.messages.length === 0) {
+            body.createEl("p", { cls: "router-preview-caption", text: "Нет шагов для отображения." });
+            return;
+        }
+        body.createEl("h3", { text: "Ход обработки" });
+        const steps = body.createEl("ol", { cls: "router-preview-steps" });
+        for (const message of result.messages) {
+            const warning = message.level === "WARNING" || message.level === "ERROR";
+            const step = steps.createEl("li");
+            if (warning) step.addClass("is-warning");
+            step.createSpan({ text: message.text });
         }
     }
 
@@ -151,7 +222,7 @@ module.exports = class RouterPreviewPlugin extends Plugin {
                 if (report.version !== 1 || !Array.isArray(report.files) || !Array.isArray(report.warnings)) {
                     throw new Error("Проверьте версию Python-роутера.");
                 }
-                new PreviewModal(this.app, path, report).open();
+                new PreviewModal(this.app, path, report, file instanceof TFolder).open();
             } catch (parseError) {
                 new Notice("Не удалось открыть отчёт. " + parseError.message, 8000);
             }

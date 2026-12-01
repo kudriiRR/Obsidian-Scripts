@@ -5,7 +5,7 @@
 ## Установка
 
 1. Подготовьте Python с зависимостями из [requirements.txt](../obsidian-router/requirements.txt) и профиль роутера для локального хранилища. Если роутер уже установлен по инструкции, можно взять Python из его виртуального окружения и соответствующий YAML из `obsidian-router/generated/configs/`.
-2. Скопируйте `manifest.json` и `main.js` в папку `.obsidian/plugins/router-preview/` открытого хранилища. Эти файлы готовы к загрузке. Сборка не требуется.
+2. Скопируйте `manifest.json`, `main.js` и `styles.css` в папку `.obsidian/plugins/router-preview/` открытого хранилища. Эти файлы готовы к загрузке. Сборка не требуется.
 3. Перезапустите Obsidian и включите **Router Preview** в разделе плагинов сообщества. В настройках плагина укажите:
 
    - **Python** — команда или полный путь к интерпретатору с зависимостями. В Windows это может быть `obsidian-router/.venv/Scripts/python.exe`, в Linux и macOS — `obsidian-router/.venv/bin/python`.
